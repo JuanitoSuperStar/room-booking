@@ -62,13 +62,64 @@ services:
       timeout: 3s
       retries: 20
       start_period: 30s
-  app:
+  keycloak-config:
+    image: node:22-bookworm-slim
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    entrypoint: ["node", "/config/configure-client.mjs"]
+    user: node
+    environment:
+      APP_PORT: ${APP_PORT:-3000}
+      KEYCLOAK_PORT: ${KEYCLOAK_PORT:-8080}
+      KEYCLOAK_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-keycloak_admin_dev}
+    volumes:
+      - ./infrastructure/keycloak/configure-client.mjs:/config/configure-client.mjs:ro
+  app-db-migrate:
+    image: ${COMPOSE_PROJECT_NAME:-room-booking}-app
     build: .
-    ports:
-      - "127.0.0.1:${APP_PORT:-3000}:3000"
     depends_on:
       db:
         condition: service_healthy
+    command: ["node", "apps/api/dist/database/migrate.js"]
+    environment:
+      PGHOST: db
+      PGDATABASE: room_booking
+      PGUSER: room_booking
+      PGPASSWORD: ${POSTGRES_PASSWORD:-room_booking_dev}
+  app-db-init:
+    image: postgres:17
+    depends_on:
+      app-db-migrate:
+        condition: service_completed_successfully
+    entrypoint: ["psql"]
+    command: ["--no-psqlrc", "--no-password", "--host=db", "--username=room_booking", "--dbname=room_booking", "--file=/config/app-runtime.sql"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-room_booking_dev}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-room_booking_app_dev}
+    volumes:
+      - ./infrastructure/postgres/app-runtime.sql:/config/app-runtime.sql:ro
+  app:
+    image: ${COMPOSE_PROJECT_NAME:-room-booking}-app
+    pull_policy: never
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    depends_on:
+      app-db-init:
+        condition: service_completed_successfully
+      keycloak-config:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: db
+      PGDATABASE: room_booking
+      PGUSER: room_booking_app
+      PGPASSWORD: ${APP_DB_PASSWORD:-room_booking_app_dev}
+      APP_ORIGIN: http://localhost:${APP_PORT:-3000}
+      KEYCLOAK_ISSUER: http://localhost:${KEYCLOAK_PORT:-8080}/realms/room-booking
+      KEYCLOAK_BACKCHANNEL_ORIGIN: http://keycloak:8080
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-room_booking_client_dev}
+      SESSION_SECRET: ${SESSION_SECRET:-room_booking_local_session_secret_dev}
     healthcheck:
       test:
         - CMD

@@ -15,28 +15,35 @@ docker compose up --build
 - [OpenAPI JSON](http://localhost:3000/api/openapi.json)
 - [Keycloak demo account console](http://localhost:8080/realms/room-booking/account/)
 
-Compose starts the application, PostgreSQL, and Keycloak. Copy `.env.example` to `.env` to override ports or local credentials. Run `docker compose down` to stop the services.
+Compose starts the application, PostgreSQL, and Keycloak and applies the application database migrations. Copy `.env.example` to `.env` to override ports or local credentials. Run `docker compose down` to stop the services.
+
+### Try sign-in and sign-out
+
+Open the web app using `localhost` and select **Sign in**. Use either `employee-one` with `employee_one_dev` or `employee-two` with `employee_two_dev`, or use the passwords you configured in `.env`. After signing in, browse to [the protected profile endpoint](http://localhost:3000/api/auth/me) to see your employee ID. Return to the web app and select **Sign out**. The profile endpoint should now return HTTP 401. Repeat with the second account to see a different employee ID.
 
 ### Local Keycloak
 
 Keycloak uses its own database and role within the Compose PostgreSQL service. The bootstrap service can run again on an existing volume and keeps application records. Start just PostgreSQL and Keycloak with `docker compose up --wait keycloak`.
 Custom PostgreSQL roles that connect to the application database need an explicit `CONNECT` grant on `room_booking`.
 
-The `room-booking` realm includes `employee-one` and `employee-two`. Try them in the Keycloak account console using the corresponding passwords from `.env.example` or your local `.env`. The Compose image runs in development mode with loopback-only HTTP.
+The Compose image runs in development mode with loopback-only HTTP. The Keycloak configuration service updates the app client's redirect allowlists and ID token role mapper on both new and existing realms. The NestJS runtime uses the separate non-superuser `room_booking_app` database role.
 
-Choose the application port and credentials before the first start. The existing database role password and realm configuration are retained on subsequent starts. On an initialized volume, update the password in PostgreSQL or the account, client secret, or callback URL in Keycloak before changing the corresponding local setting.
+Choose credentials before the first start. Existing database role passwords, Keycloak user passwords and client secrets persist across restarts. Update those values in PostgreSQL or Keycloak before changing the corresponding local setting on an initialized volume.
 
 ## Development
 
-Use Node.js 22.12 or later and npm. Start PostgreSQL by itself to work with live reload:
+Use Node.js 22.12 or later and npm. Prepare the databases and Keycloak, then run the API and Vite on the host. With default credentials and ports, use these Bash commands:
 
 ```sh
-docker compose up -d db
+docker compose up --build --wait app-db-init keycloak-config
 npm ci
+export DATABASE_URL='postgresql://room_booking_app:room_booking_app_dev@127.0.0.1:5432/room_booking'
+export KEYCLOAK_CLIENT_SECRET='room_booking_client_dev'
+export SESSION_SECRET='room_booking_local_session_secret_dev'
 npm run dev
 ```
 
-Vite runs the web app at [localhost:5173](http://localhost:5173) and forwards API requests to NestJS on port 3000.
+Vite runs the web app at [localhost:5173](http://localhost:5173) and forwards API requests to NestJS on port 3000. Set `PORT` before `npm run dev` to use a different NestJS port. Adjust `DATABASE_URL` and `KEYCLOAK_ISSUER` if you override the published database or Keycloak port. The API defaults to `APP_ORIGIN=http://localhost:5173` and `KEYCLOAK_ISSUER=http://localhost:8080/realms/room-booking` when running on the host. For an HTTPS deployment behind a reverse proxy, configure `TRUST_PROXY` with the proxy's trusted address or subnet and use a deployment-specific session secret.
 
 ## Database migrations
 
@@ -73,10 +80,11 @@ The foundation test builds both workspaces and checks the served web page, healt
 
 To check the migration and seed locally, set `DATABASE_URL` to a fresh test database with the migrations and seed applied, then run `npm run test:db`. CI performs these checks with PostgreSQL 17.
 
-With the Compose stack running and npm dependencies installed, run `node --env-file-if-exists=.env tests/keycloak-smoke.mjs` to check realm discovery, sign-in for both demo employees, and Keycloak database isolation. CI runs the check against a fresh volume and against an existing application volume with a booking.
+With the Compose stack running and npm dependencies installed, run `node --env-file-if-exists=.env tests/keycloak-smoke.mjs` to check realm discovery, sign-in for both demo employees, and Keycloak database isolation. CI runs the check against a fresh volume and against an existing application volume with a booking. Run `npm run test:auth` against the running development stack to exercise the application's full authentication flow, including a temporary Keycloak account without the employee role.
 
 ## Project documentation
 
 - [Continue work from another chat or computer](docs/PROJECT_STATUS.md)
 - [V1 acceptance criteria](docs/v1-acceptance-criteria.md)
+- [Authentication API](docs/api/authentication.md)
 - [Create booking contract](docs/api/create-booking.md)

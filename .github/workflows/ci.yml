@@ -32,6 +32,8 @@ jobs:
           npm run test:db
       - name: Verify Keycloak and demo sign-in with a fresh volume
         run: node tests/keycloak-smoke.mjs
+      - name: Verify application sign-in and sign-out
+        run: npm run test:auth
       - if: failure()
         run: docker compose logs --no-color
       - if: always()
@@ -74,6 +76,11 @@ jobs:
             -c "SELECT title FROM bookings WHERE employee_id = '00000000-0000-4000-8000-000000000006'")
           test "$saved_booking" = 'Existing booking'
           npm run test:db
+      - name: Verify application authentication after upgrading the existing volume
+        run: |
+          docker compose up --build --wait --wait-timeout 150
+          docker compose run --rm --no-deps keycloak-config
+          npm run test:auth
       - if: failure()
         run: docker compose logs --no-color
       - if: always()

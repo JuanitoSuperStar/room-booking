@@ -14,7 +14,8 @@
     "db:generate": "npm run db:generate --workspace @room-booking/api --",
     "db:migrate": "npm run db:migrate --workspace @room-booking/api",
     "db:seed": "npm run db:seed --workspace @room-booking/api",
-    "test:db": "npm run test:db --workspace @room-booking/api"
+    "test:db": "npm run test:db --workspace @room-booking/api",
+    "test:auth": "node --env-file-if-exists=.env --test tests/auth.test.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.0"
