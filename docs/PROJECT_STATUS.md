@@ -15,6 +15,10 @@ The foundation is in [PR #1](https://github.com/JuanitoSuperStar/room-booking/pu
 
 The next hands-on check is [issue #2](https://github.com/JuanitoSuperStar/room-booking/issues/2). On the computer with Docker, use the PR branch while it is open, or use `main` after the foundation is merged. Start it with `docker compose up --build`, try the web app and Swagger UI, and record the tested commit and result in the issue.
 
+## V1 roadmap
+
+Review and validate the foundation, then work through PostgreSQL setup, sign-in and sign-out, room availability, booking creation, viewing and canceling your own bookings, and the portfolio demo. Define each ticket's scope and acceptance checks when it becomes the next agreed piece of work.
+
 ## Record progress before switching contexts
 
 - Push the relevant commits to the working branch so the other computer can retrieve them.
