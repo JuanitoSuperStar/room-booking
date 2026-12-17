@@ -2,7 +2,7 @@
 
 Room Booking is a full-stack application for meeting rooms in a small office. The V1 design covers availability, reservations, and cancellation by the employee who booked the room.
 
-## Quick start
+## Run everything in Docker
 
 With Docker and Docker Compose installed, run:
 
@@ -30,20 +30,40 @@ The Compose image runs in development mode with loopback-only HTTP. The Keycloak
 
 Choose credentials before the first start. Existing database role passwords, Keycloak user passwords and client secrets persist across restarts. Update those values in PostgreSQL or Keycloak before changing the corresponding local setting on an initialized volume.
 
-## Development
+## Run the API and frontend separately
 
-Use Node.js 22.12 or later and npm. Prepare the databases and Keycloak, then run the API and Vite on the host. With default credentials and ports, use these Bash commands:
+Use Node.js 22.12 or later, npm, and Docker Compose. If the full stack is running, stop it with `docker compose down` before switching to host development.
+
+From the repository root:
 
 ```sh
-docker compose up --build --wait app-db-init keycloak-config
 npm ci
-export DATABASE_URL='postgresql://room_booking_app:room_booking_app_dev@127.0.0.1:5432/room_booking'
-export KEYCLOAK_CLIENT_SECRET='room_booking_client_dev'
-export SESSION_SECRET='room_booking_local_session_secret_dev'
+npm run infra:up
+```
+
+The command starts PostgreSQL and Keycloak, applies the database migrations, and configures the app's database role and Keycloak client.
+
+In one terminal, from the repository root:
+
+```sh
+cd apps/api
 npm run dev
 ```
 
-Vite runs the web app at [localhost:5173](http://localhost:5173) and forwards API requests to NestJS on port 3000. Set `PORT` before `npm run dev` to use a different NestJS port. Adjust `DATABASE_URL` and `KEYCLOAK_ISSUER` if you override the published database or Keycloak port. The API defaults to `APP_ORIGIN=http://localhost:5173` and `KEYCLOAK_ISSUER=http://localhost:8080/realms/room-booking` when running on the host. For an HTTPS deployment behind a reverse proxy, configure `TRUST_PROXY` with the proxy's trusted address or subnet and use a deployment-specific session secret.
+In a second terminal, from the repository root:
+
+```sh
+cd apps/web
+npm run dev
+```
+
+Open [the Vite app](http://localhost:5173) and try either demo account from [Try sign-in and sign-out](#try-sign-in-and-sign-out). The API reloads on TypeScript changes and Vite reloads on frontend changes. Vite proxies `/api` to NestJS on port `3000`, so the browser uses the frontend origin for authentication and API requests. You can also start both development processes from the root with `npm run dev` once the infrastructure is ready.
+
+The split setup works with the defaults in `.env.example`. To override ports or local credentials, copy it to `.env` in the repository root. `APP_PORT` sets the development API port and the Vite proxy target, and Compose uses it as its published app port in the full stack. `POSTGRES_PORT` and `KEYCLOAK_PORT` set the published infrastructure ports. The frontend stays on port `5173`, which is registered as a Keycloak callback origin. Restart the development commands after changing the environment.
+
+An explicit `PORT` overrides the host API port for development. Set it in the root `.env` or export it in both terminals. The API defaults to `APP_ORIGIN=http://localhost:5173`. For an HTTPS deployment behind a reverse proxy, configure `TRUST_PROXY` with the proxy's trusted address or subnet and use a deployment-specific session secret.
+
+Stop the host processes with Ctrl+C and run `docker compose down` from the root to stop the infrastructure.
 
 ## Database migrations
 
