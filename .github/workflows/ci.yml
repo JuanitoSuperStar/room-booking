@@ -21,6 +21,15 @@ jobs:
       - run: npm test
       - run: docker compose up --build --wait --wait-timeout 150
       - run: curl --fail --silent --show-error http://127.0.0.1:3000/api/openapi.json
+      - name: Verify the application database migrations and demo seed
+        env:
+          DATABASE_URL: postgresql://room_booking:room_booking_dev@127.0.0.1:5432/room_booking
+        run: |
+          npm run db:migrate
+          npm run db:migrate
+          npm run db:seed
+          npm run db:seed
+          npm run test:db
       - if: failure()
         run: docker compose logs --no-color
       - if: always()

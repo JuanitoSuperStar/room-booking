@@ -10,9 +10,18 @@
     "dev": "npm run build --workspace @room-booking/api && concurrently --kill-others-on-fail --names api,types,web \"npm run dev --workspace @room-booking/api\" \"npm run watch --workspace @room-booking/api\" \"npm run dev --workspace @room-booking/web\"",
     "build": "npm run build --workspaces",
     "start": "npm run start --workspace @room-booking/api",
-    "test": "npm run build && node --test tests/foundation.test.mjs"
+    "test": "npm run build && node --test tests/foundation.test.mjs",
+    "db:generate": "npm run db:generate --workspace @room-booking/api --",
+    "db:migrate": "npm run db:migrate --workspace @room-booking/api",
+    "db:seed": "npm run db:seed --workspace @room-booking/api",
+    "test:db": "npm run test:db --workspace @room-booking/api"
   },
   "devDependencies": {
     "concurrently": "^9.2.0"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "0.25.12"
+    }
   }
 }
