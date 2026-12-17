@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node --watch dist/main.js",
+    "dev": "npm run build && concurrently --kill-others-on-fail --names server,types \"npm run dev:serve\" \"npm run watch\"",
+    "dev:serve": "tsx watch --clear-screen=false --include \"dist/**/*.js\" --env-file=../../.env.example --env-file-if-exists=../../.env --require ./dev-env.cjs dist/main.js",
     "watch": "tsc --watch --preserveWatchOutput",
     "build": "tsc",
     "start": "node dist/main.js",
@@ -31,6 +32,7 @@
     "@types/express-session": "^1.19.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.15.0",
+    "concurrently": "^9.2.0",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"

@@ -77,12 +77,12 @@ services:
     volumes:
       - ./infrastructure/keycloak/configure-client.mjs:/config/configure-client.mjs:ro
   app-db-migrate:
-    image: ${COMPOSE_PROJECT_NAME:-room-booking}-app
-    build: .
+    build:
+      context: .
+      target: migrations
     depends_on:
       db:
         condition: service_healthy
-    command: ["node", "apps/api/dist/database/migrate.js"]
     environment:
       PGHOST: db
       PGDATABASE: room_booking
@@ -101,8 +101,7 @@ services:
     volumes:
       - ./infrastructure/postgres/app-runtime.sql:/config/app-runtime.sql:ro
   app:
-    image: ${COMPOSE_PROJECT_NAME:-room-booking}-app
-    pull_policy: never
+    build: .
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     depends_on:
