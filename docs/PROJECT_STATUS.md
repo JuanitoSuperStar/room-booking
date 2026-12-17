@@ -24,3 +24,4 @@ Review and validate the foundation, then work through PostgreSQL setup, sign-in 
 - Push the relevant commits to the working branch so the other computer can retrieve them.
 - Update the issue with what is done, what was verified, and the next action. Link any follow-up bug or refactor that needs its own issue.
 - Use the board for status and priority. Use the issue for progress notes and the pull request for code review and CI evidence.
+- See the [ticket workflow](TICKET_WORKFLOW.md) for area and type labels and when to involve the architect, developer, and code reviewer.
