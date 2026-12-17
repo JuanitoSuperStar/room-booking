@@ -8,6 +8,13 @@
       "when": 1797520197155,
       "tag": "0000_employees_and_rooms",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797521571805,
+      "tag": "0001_bookings",
+      "breakpoints": true
     }
   ]
 }

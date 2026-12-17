@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import pg from 'pg'
 
 const connectionString = process.env.DATABASE_URL
@@ -43,4 +45,104 @@ test('an employee identity is unique within its OIDC issuer', async () => {
       client.release()
     }
   }
+})
+
+async function createBookingFixtures(t) {
+  const employeeId = randomUUID()
+  const otherEmployeeId = randomUUID()
+  const roomId = `test-${randomUUID()}`
+  const otherRoomId = `test-${randomUUID()}`
+
+  t.after(async () => {
+    await pool.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
+    await pool.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
+    await pool.query('DELETE FROM employees WHERE id IN ($1, $2)', [employeeId, otherEmployeeId])
+  })
+
+  await pool.query(
+    `INSERT INTO employees (id, oidc_issuer, oidc_subject)
+     VALUES ($1, $3, $1::uuid::text), ($2, $3, $2::uuid::text)`,
+    [employeeId, otherEmployeeId, 'https://identity.example.test/realms/room-booking'],
+  )
+  await pool.query(
+    "INSERT INTO rooms (id, name) VALUES ($1, 'Test room'), ($2, 'Other test room')",
+    [roomId, otherRoomId],
+  )
+  return { employeeId, otherEmployeeId, roomId, otherRoomId }
+}
+
+function insertBooking(client, roomId, employeeId, start, end) {
+  return client.query(
+    `INSERT INTO bookings (room_id, employee_id, starts_at, ends_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT ON CONSTRAINT bookings_no_room_overlap DO NOTHING
+     RETURNING id`,
+    [roomId, employeeId, `2030-01-07T${start}:00-04:00`, `2030-01-07T${end}:00-04:00`],
+  )
+}
+
+async function waitForBlockingTransaction(transaction, waitingPid) {
+  const deadline = performance.now() + 5_000
+  while (performance.now() < deadline) {
+    const { rows: [{ blocked }] } = await transaction.query(
+      'SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked',
+      [waitingPid],
+    )
+    if (blocked) return
+    await delay(20)
+  }
+  assert.fail('The overlapping insert did not wait for the open transaction.')
+}
+
+test('concurrent overlapping inserts persist only one booking', async (t) => {
+  const { employeeId, otherEmployeeId, roomId } = await createBookingFixtures(t)
+  const first = new pg.Client({ connectionString, statement_timeout: 10_000 })
+  const second = new pg.Client({ connectionString, statement_timeout: 10_000 })
+
+  try {
+    await Promise.all([first.connect(), second.connect()])
+    const { rows: [{ pid: secondPid }] } = await second.query('SELECT pg_backend_pid() AS pid')
+    await first.query('BEGIN')
+    const { rows: inserted } = await insertBooking(first, roomId, employeeId, '10:00', '11:00')
+    assert.equal(inserted.length, 1)
+
+    const overlapping = insertBooking(second, roomId, otherEmployeeId, '10:30', '11:30')
+      .then(({ rows }) => rows, (error) => error)
+
+    // Wait for PostgreSQL to report contention before allowing the first insert to commit.
+    await waitForBlockingTransaction(first, secondPid)
+    await first.query('COMMIT')
+    assert.deepEqual(await overlapping, [])
+
+    const { rows: persisted } = await pool.query('SELECT id FROM bookings WHERE room_id = $1', [
+      roomId,
+    ])
+    assert.deepEqual(persisted, inserted)
+  } finally {
+    await Promise.all([first.end(), second.end()])
+  }
+})
+
+test('bookings can be adjacent, overlap in separate rooms, and reuse a canceled slot', async (t) => {
+  const { employeeId, roomId, otherRoomId } = await createBookingFixtures(t)
+
+  const initial = await insertBooking(pool, roomId, employeeId, '10:00', '11:00')
+  const adjacent = await insertBooking(pool, roomId, employeeId, '11:00', '11:30')
+  const otherRoom = await insertBooking(pool, otherRoomId, employeeId, '10:00', '11:30')
+  assert.equal(initial.rowCount, 1)
+  assert.equal(adjacent.rowCount, 1)
+  assert.equal(otherRoom.rowCount, 1)
+
+  await pool.query('UPDATE bookings SET canceled_at = now() WHERE id = $1', [initial.rows[0].id])
+  const replacement = await insertBooking(pool, roomId, employeeId, '10:00', '11:00')
+  assert.equal(replacement.rowCount, 1)
+  const { rows } = await pool.query('SELECT canceled_at FROM bookings WHERE id = $1', [
+    initial.rows[0].id,
+  ])
+  assert.ok(rows[0].canceled_at instanceof Date)
+
+  await assert.rejects(insertBooking(pool, roomId, employeeId, '14:00', '14:15'), {
+    code: '23514',
+    constraint: 'bookings_valid_duration',
+  })
 })
