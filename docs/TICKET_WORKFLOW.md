@@ -4,13 +4,23 @@ Use the [Room Booking V1 board](https://github.com/users/JuanitoSuperStar/projec
 
 ## Label each issue
 
-Use one type label and the area labels that match the work. An issue can span more than one area.
+Use one type label, one priority label, and the area labels that match the work. An issue can span more than one area.
 
 | Area label | Use it for |
 | --- | --- |
 | `area: api` | HTTP contracts, backend behavior, or booking rules |
 | `area: frontend` | Web UI, client state, or browser behavior |
 | `area: infrastructure` | PostgreSQL, containers, CI, or local setup |
+
+## Set priority
+
+| Priority label | Use it for |
+| --- | --- |
+| `priority: high` | Work that unblocks the next stage or needs prompt attention |
+| `priority: medium` | Planned V1 work or a useful follow-up |
+| `priority: low` | An improvement that can wait while V1 advances |
+
+Record dependencies in the issue. Take work that is ready to start, then use priority to choose among ready tickets. Revisit priority when new findings or dependencies change the order.
 
 ## Choose a workflow
 
