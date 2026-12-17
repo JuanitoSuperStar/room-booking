@@ -1,0 +1,26 @@
+\set ON_ERROR_STOP on
+\getenv app_password APP_DB_PASSWORD
+
+SELECT format('CREATE ROLE room_booking_app LOGIN PASSWORD %L', :'app_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'room_booking_app')
+\gexec
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT FROM pg_roles
+    WHERE rolname = 'room_booking_app' AND (
+      NOT rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+      OR oid IN (SELECT member FROM pg_auth_members)
+    )
+  ) THEN
+    RAISE EXCEPTION 'The room_booking_app role must be a dedicated, unprivileged login';
+  END IF;
+END
+$$;
+
+GRANT CONNECT ON DATABASE room_booking TO room_booking_app;
+GRANT USAGE ON SCHEMA public TO room_booking_app;
+GRANT SELECT, INSERT ON employees TO room_booking_app;
+GRANT UPDATE (oidc_subject) ON employees TO room_booking_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON app_sessions, oidc_login_attempts TO room_booking_app;

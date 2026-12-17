@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import { check, index, json, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
 
 export const employees = pgTable(
   'employees',
@@ -37,3 +37,21 @@ export const bookings = pgTable(
     ),
   ],
 )
+
+export const appSessions = pgTable('app_sessions', {
+  sid: varchar('sid').primaryKey(),
+  sess: json('sess').notNull(),
+  expire: timestamp('expire', { precision: 6 }).notNull(),
+}, (table) => [
+  index('app_sessions_expire_idx').on(table.expire),
+])
+
+export const oidcLoginAttempts = pgTable('oidc_login_attempts', {
+  state: text('state').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  nonce: text('nonce').notNull(),
+  verifier: text('verifier').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, (table) => [
+  index('oidc_login_attempts_expires_at_idx').on(table.expiresAt),
+])
