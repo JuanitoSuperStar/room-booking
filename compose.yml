@@ -10,10 +10,58 @@ services:
     volumes:
       - room_booking_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
       retries: 12
+  keycloak-db-init:
+    image: postgres:17
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["psql"]
+    command: ["--no-psqlrc", "--no-password", "--host=db", "--username=room_booking", "--dbname=postgres", "--file=/config/keycloak.sql"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-room_booking_dev}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak_db_dev}
+    volumes:
+      - ./infrastructure/postgres/keycloak.sql:/config/keycloak.sql:ro
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: ["start-dev", "--import-realm"]
+    depends_on:
+      keycloak-db-init:
+        condition: service_completed_successfully
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KCRAW_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak_db_dev}
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8080}
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KCRAW_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-keycloak_admin_dev}
+      APP_PORT: ${APP_PORT:-3000}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-room_booking_client_dev}
+      KEYCLOAK_EMPLOYEE_ONE_PASSWORD: ${KEYCLOAK_EMPLOYEE_ONE_PASSWORD:-employee_one_dev}
+      KEYCLOAK_EMPLOYEE_TWO_PASSWORD: ${KEYCLOAK_EMPLOYEE_TWO_PASSWORD:-employee_two_dev}
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8080}:8080"
+    volumes:
+      - ./infrastructure/keycloak/import:/opt/keycloak/data/import:ro
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          { printf 'HEAD /health/ready HTTP/1.0\r\n\r\n' >&0;
+          grep -q '^HTTP/1.0 200 '; } 0<>/dev/tcp/127.0.0.1/9000
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
   app:
     build: .
     ports:

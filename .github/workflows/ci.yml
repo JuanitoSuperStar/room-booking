@@ -30,6 +30,50 @@ jobs:
           npm run db:seed
           npm run db:seed
           npm run test:db
+      - name: Verify Keycloak and demo sign-in with a fresh volume
+        run: node tests/keycloak-smoke.mjs
+      - if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down
+  keycloak-existing-volume:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://room_booking:room_booking_dev@127.0.0.1:5432/room_booking
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Prepare an application volume without Keycloak
+        run: |
+          docker compose up --wait db
+          npm run db:migrate
+          npm run db:seed
+          docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U room_booking -d room_booking <<'SQL'
+          INSERT INTO employees (id, oidc_issuer, oidc_subject)
+          VALUES ('00000000-0000-4000-8000-000000000006', 'https://identity.example.test', 'existing-employee');
+          INSERT INTO bookings (room_id, employee_id, starts_at, ends_at, title)
+          VALUES ('room-andes', '00000000-0000-4000-8000-000000000006',
+                  '2030-01-07 10:00:00-04', '2030-01-07 10:30:00-04', 'Existing booking');
+          SQL
+          docker compose down
+      - name: Add Keycloak to the existing application volume
+        run: |
+          docker compose up --wait --wait-timeout 150 keycloak
+          initial_identity=$(node tests/keycloak-smoke.mjs)
+          printf '%s\n' "$initial_identity"
+          docker compose run --rm --no-deps keycloak-db-init
+          docker compose up --wait --wait-timeout 150 --no-deps --force-recreate keycloak
+          restarted_identity=$(node tests/keycloak-smoke.mjs)
+          test "$initial_identity" = "$restarted_identity"
+          saved_booking=$(docker compose exec -T db psql -XAt -v ON_ERROR_STOP=1 \
+            -U room_booking -d room_booking \
+            -c "SELECT title FROM bookings WHERE employee_id = '00000000-0000-4000-8000-000000000006'")
+          test "$saved_booking" = 'Existing booking'
+          npm run test:db
       - if: failure()
         run: docker compose logs --no-color
       - if: always()

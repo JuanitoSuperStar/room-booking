@@ -1,0 +1,59 @@
+{
+  "realm": "room-booking",
+  "enabled": true,
+  "registrationAllowed": false,
+  "roles": {
+    "client": {
+      "room-booking-app": [
+        { "name": "employee" }
+      ]
+    }
+  },
+  "clients": [
+    {
+      "clientId": "room-booking-app",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KEYCLOAK_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:${APP_PORT}/api/auth/callback",
+        "http://localhost:5173/api/auth/callback"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "employee-one",
+      "firstName": "Demo",
+      "lastName": "Employee One",
+      "email": "employee-one@example.test",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        { "type": "password", "value": "${KEYCLOAK_EMPLOYEE_ONE_PASSWORD}", "temporary": false }
+      ],
+      "clientRoles": { "room-booking-app": ["employee"] }
+    },
+    {
+      "username": "employee-two",
+      "firstName": "Demo",
+      "lastName": "Employee Two",
+      "email": "employee-two@example.test",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        { "type": "password", "value": "${KEYCLOAK_EMPLOYEE_TWO_PASSWORD}", "temporary": false }
+      ],
+      "clientRoles": { "room-booking-app": ["employee"] }
+    }
+  ]
+}
