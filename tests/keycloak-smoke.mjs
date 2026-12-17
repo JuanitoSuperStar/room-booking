@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import pg from 'pg'
+import { keycloakLoginAction } from './keycloak-login-form.mjs'
 
 const issuer = `http://localhost:${process.env.KEYCLOAK_PORT ?? 8080}/realms/room-booking`
 const callback = `http://localhost:${process.env.APP_PORT ?? 3000}/api/auth/callback`
@@ -38,13 +39,7 @@ async function signIn(username, password) {
   })
 
   const login = await request(authUrl)
-  assert.equal(login.status, 200, 'Keycloak must serve the sign-in form')
-  const html = await login.text()
-  const form = html.match(/<form\b[^>]*\bid="kc-form-login"[^>]*>/i)?.[0]
-  const action = form?.match(/\baction="([^"]+)"/i)?.[1]
-  assert.ok(action, 'The sign-in form must have an action')
-  const actionUrl = new URL(action.replaceAll('&amp;', '&'), issuer)
-  assert.equal(actionUrl.origin, authUrl.origin, 'The form must submit to Keycloak')
+  const actionUrl = await keycloakLoginAction(login, issuer)
   const cookie = login.headers.getSetCookie().map((value) => value.split(';', 1)[0]).join('; ')
 
   const signInResponse = await request(actionUrl, {
