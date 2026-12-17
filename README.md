@@ -48,5 +48,6 @@ The foundation test builds both workspaces and checks the served web page, healt
 
 ## Project documentation
 
+- [Continue work from another chat or computer](docs/PROJECT_STATUS.md)
 - [V1 acceptance criteria](docs/v1-acceptance-criteria.md)
 - [Create booking contract](docs/api/create-booking.md)
