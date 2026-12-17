@@ -27,16 +27,16 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.equal(swagger.status, 200)
     assert.match(await swagger.text(), /Swagger UI/)
 
-    const login = contract.paths['/api/auth/login'].get
+    const login = contract.paths['/api/auth/login'].post
     const callback = contract.paths['/api/auth/callback'].get
     const profile = contract.paths['/api/auth/me'].get
     const logout = contract.paths['/api/auth/logout'].post
-    assert.deepEqual(Object.keys(login.responses), ['302', '502'])
+    assert.deepEqual(Object.keys(login.responses), ['303', '403', '502'])
     assert.deepEqual(Object.keys(callback.responses), ['302', '400', '401', '403'])
     assert.deepEqual(Object.keys(profile.responses), ['200', '401'])
     assert.deepEqual(Object.keys(logout.responses), ['303', '401', '403'])
 
-    for (const redirect of [login.responses['302'], callback.responses['302'], logout.responses['303']]) {
+    for (const redirect of [login.responses['303'], callback.responses['302'], logout.responses['303']]) {
       assert.ok(redirect.headers.Location.example)
       assert.ok(redirect.headers['Set-Cookie'].schema)
     }
@@ -53,6 +53,13 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.ok(employee.example.employeeId)
     assert.deepEqual(profile.security, [{ roomBookingSession: [] }])
     assert.deepEqual(logout.security, [{ roomBookingSession: [] }])
+    for (const operation of [login, logout]) {
+      assert.ok(operation.parameters.some(({ name, required, in: location }) =>
+        name === 'Origin' && required && location === 'header'))
+    }
+    for (const operation of [login, callback, profile, logout]) {
+      assert.match(operation.description, /```/)
+    }
 
     for (const operation of [login, callback, profile, logout]) {
       for (const [status, response] of Object.entries(operation.responses)) {
@@ -65,6 +72,7 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     }
 
     for (const [path, method, operation, status] of [
+      ['/api/auth/login', 'POST', login, 403],
       ['/api/auth/callback', 'GET', callback, 400],
       ['/api/auth/me', 'GET', profile, 401],
       ['/api/auth/logout', 'POST', logout, 401],
@@ -73,6 +81,12 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.equal(response.status, status)
       assert.deepEqual(await response.json(), operation.responses[status].content['application/json'].example)
     }
+    const foreignLogin = await fetch(base + '/api/auth/login', {
+      method: 'POST', headers: { Origin: 'http://other.example.test' },
+    })
+    assert.equal(foreignLogin.status, 403)
+    assert.equal(foreignLogin.headers.has('set-cookie'), false)
+    assert.equal((await fetch(base + '/api/auth/login')).status, 404)
   } finally {
     await app.close()
   }

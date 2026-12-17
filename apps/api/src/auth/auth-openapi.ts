@@ -1,7 +1,7 @@
 import { applyDecorators } from '@nestjs/common'
 import {
   ApiBadGatewayResponse, ApiBadRequestResponse, ApiCookieAuth, ApiForbiddenResponse,
-  ApiFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiSeeOtherResponse,
+  ApiFoundResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiQuery, ApiSeeOtherResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
 
@@ -37,13 +37,42 @@ const unauthorizedSession = {
   ...jsonError(401, 'Unauthorized'),
 }
 
+const invalidOrigin = {
+  description: 'The request origin is missing or does not match the application origin.',
+  ...jsonError(403, 'Invalid request origin.', 'Forbidden'),
+}
+
+const appOrigin = {
+  name: 'Origin',
+  required: true,
+  description: 'The exact application origin. The browser sets it when submitting a form from the app.',
+  example: 'http://localhost:3000',
+}
+
 export function ApiAuthLogin() {
   return applyDecorators(
     ApiOperation({
       summary: 'Redirect to Keycloak sign-in',
-      description: 'Start this flow by navigating here in the browser. A signed-in employee returns to the home page.',
+      description: [
+        'Submit an empty form from the application. The browser follows the 303 to Keycloak, where the employee enters their credentials. A signed-in employee returns home.',
+        '',
+        '**Browser request**',
+        '',
+        '```html',
+        '<form method="post" action="/api/auth/login">',
+        '  <button type="submit">Sign in</button>',
+        '</form>',
+        '```',
+        '',
+        '**Inspect the redirect and temporary cookie**',
+        '',
+        '```sh',
+        "curl -i -X POST -H 'Origin: http://localhost:3000' http://localhost:3000/api/auth/login",
+        '```',
+      ].join('\n'),
     }),
-    ApiFoundResponse({
+    ApiHeader(appOrigin),
+    ApiSeeOtherResponse({
       description: 'Redirect to Keycloak with a single-use login attempt or return to the home page.',
       headers: {
         Location: location(
@@ -56,6 +85,7 @@ export function ApiAuthLogin() {
         },
       },
     }),
+    ApiForbiddenResponse(invalidOrigin),
     ApiBadGatewayResponse({
       description: 'The Keycloak configuration could not be loaded.',
       ...jsonError(502, 'Keycloak is unavailable.', 'Bad Gateway'),
@@ -67,7 +97,17 @@ export function ApiAuthCallback() {
   return applyDecorators(
     ApiOperation({
       summary: 'Complete Keycloak sign-in',
-      description: 'Keycloak sends the browser here after sign-in. The callback uses the cookie and state from the original login attempt.',
+      description: [
+        'Keycloak sends the browser here after sign-in. The browser includes the temporary cookie. The code and state below are placeholders for the values from the live authorization flow.',
+        '',
+        '**Request sent by the browser after the Keycloak redirect**',
+        '',
+        '```http',
+        'GET /api/auth/callback?code=CODE_FROM_KEYCLOAK&state=STATE_FROM_LOGIN HTTP/1.1',
+        'Host: localhost:3000',
+        'Cookie: room_booking.sid=TEMPORARY_SESSION',
+        '```',
+      ].join('\n'),
     }),
     ApiQuery({
       name: 'state',
@@ -129,7 +169,23 @@ export function ApiAuthCallback() {
 
 export function ApiAuthMe() {
   return applyDecorators(
-    ApiOperation({ summary: 'Get the signed-in employee' }),
+    ApiOperation({
+      summary: 'Get the signed-in employee',
+      description: [
+        'Run this from the Room Booking page after signing in. The browser includes the application cookie on the same origin.',
+        '',
+        '```js',
+        "const response = await fetch('/api/auth/me')",
+        'console.log(response.status, await response.json())',
+        '```',
+        '',
+        'To see the unauthenticated response, run:',
+        '',
+        '```sh',
+        'curl -i http://localhost:3000/api/auth/me',
+        '```',
+      ].join('\n'),
+    }),
     ApiCookieAuth(SESSION_SECURITY_SCHEME),
     ApiOkResponse({
       description: 'The local employee associated with the active session.',
@@ -152,8 +208,19 @@ export function ApiAuthLogout() {
   return applyDecorators(
     ApiOperation({
       summary: 'Delete the application session and redirect to Keycloak sign-out',
-      description: 'Send a same-origin POST with an active session. The Origin header must match the configured application origin.',
+      description: [
+        'Submit this form from the application while signed in. The browser sends the session cookie and follows the 303 to Keycloak to finish sign-out.',
+        '',
+        '**Browser request**',
+        '',
+        '```html',
+        '<form method="post" action="/api/auth/logout">',
+        '  <button type="submit">Sign out</button>',
+        '</form>',
+        '```',
+      ].join('\n'),
     }),
+    ApiHeader(appOrigin),
     ApiCookieAuth(SESSION_SECURITY_SCHEME),
     ApiSeeOtherResponse({
       description: 'The local session was deleted. Follow the redirect to complete Keycloak sign-out.',
@@ -169,9 +236,6 @@ export function ApiAuthLogout() {
       },
     }),
     ApiUnauthorizedResponse(unauthorizedSession),
-    ApiForbiddenResponse({
-      description: 'An active session was present but the request origin was missing or did not match.',
-      ...jsonError(403, 'Invalid request origin.', 'Forbidden'),
-    }),
+    ApiForbiddenResponse(invalidOrigin),
   )
 }

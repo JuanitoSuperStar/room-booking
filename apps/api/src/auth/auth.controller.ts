@@ -35,17 +35,22 @@ export class AuthController {
     return new URL('/api/auth/callback', this.config.origin)
   }
 
+  private requireAppOrigin(req: Request) {
+    if (req.get('Origin') !== this.config.origin) throw new ForbiddenException('Invalid request origin.')
+  }
+
   private saveSession(req: Request) {
     return new Promise<void>((resolve, reject) => {
       req.session.save((error) => error ? reject(error) : resolve())
     })
   }
 
-  @Get('login')
+  @Post('login')
   @Header('Cache-Control', 'no-store')
   @ApiAuthLogin()
   async login(@Req() req: Request, @Res() res: Response) {
-    if (activeSession(req)) return res.redirect('/')
+    this.requireAppOrigin(req)
+    if (activeSession(req)) return res.redirect(303, '/')
     const { oidc, client } = await this.keycloak.connect().catch(() => {
       throw new BadGatewayException('Keycloak is unavailable.')
     })
@@ -64,7 +69,7 @@ export class AuthController {
       code_challenge_method: 'S256',
     })
     await this.saveSession(req)
-    return res.redirect(url.href)
+    return res.redirect(303, url.href)
   }
 
   @Get('callback')
@@ -122,7 +127,7 @@ export class AuthController {
   @Header('Referrer-Policy', 'no-referrer')
   @ApiAuthLogout()
   async logout(@Req() req: Request, @Res() res: Response) {
-    if (req.get('Origin') !== this.config.origin) throw new ForbiddenException('Invalid request origin.')
+    this.requireAppOrigin(req)
     const idToken = req.session.idToken
     await new Promise<void>((resolve, reject) => {
       req.session.destroy((error) => error ? reject(error) : resolve())
