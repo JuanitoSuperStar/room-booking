@@ -2,6 +2,7 @@ import React from 'react'
 import assert from 'node:assert/strict'
 import { after, afterEach, test } from 'node:test'
 import { JSDOM } from 'jsdom'
+import { MemoryRouter } from 'react-router-dom'
 import { officeDate, type Availability, type Slot } from '../src/features/availability/availability'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:5173' })
@@ -53,7 +54,7 @@ test('Bolivia date stays on the previous day until midnight UTC-4', () => {
 test('displays ordered weekday slots, next available times and changes room and date', async () => {
   const requests: string[] = []
   mockApi({ requests })
-  render(<RoomAvailability onSessionExpired={() => assert.fail('Unexpected expired session')} />)
+  render(<MemoryRouter><RoomAvailability onSessionExpired={() => assert.fail('Unexpected expired session')} /></MemoryRouter>)
   selectDate(weekday)
   await screen.findByText('19 available times')
   const morning = within(screen.getByRole('region', { name: 'Morning' }))
@@ -82,7 +83,7 @@ test('retries failures while retaining room and date, and handles expired sessio
   let failure: number | undefined = 503
   let expired = 0
   mockApi({ failure: () => failure })
-  render(<RoomAvailability onSessionExpired={() => { expired++ }} />)
+  render(<MemoryRouter><RoomAvailability onSessionExpired={() => { expired++ }} /></MemoryRouter>)
   selectDate(weekday)
   await screen.findByRole('alert')
   fireEvent.click(screen.getByRole('radio', { name: /Tunari/ }))
