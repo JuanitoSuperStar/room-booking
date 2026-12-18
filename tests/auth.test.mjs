@@ -55,7 +55,10 @@ function me(client) {
 }
 
 async function startLogin(client) {
-  const start = await client.visit(`${origin}/api/auth/login`)
+  const start = await client.visit(`${origin}/api/auth/login`, {
+    method: 'POST', headers: { Origin: origin },
+  })
+  assert.equal(start.status, 303)
   assert.match(start.headers.get('set-cookie') ?? '', /HttpOnly.*SameSite=Lax/i)
   const url = redirect(start, origin)
   assert.equal(url.origin, keycloak)
@@ -156,6 +159,9 @@ test('AC-01 signs both employees in and out and reuses distinct local identities
   const client = browser()
   assert.equal((await me(client)).status, 401)
   const employeeOne = await signIn(client, ...accounts[0])
+  const repeat = await client.visit(`${origin}/api/auth/login`, { method: 'POST', headers: { Origin: origin } })
+  assert.equal(repeat.status, 303)
+  assert.equal(redirect(repeat, origin).href, origin + '/')
   await signOut(client)
   const employeeTwo = await signIn(client, ...accounts[1])
   assert.notEqual(employeeOne, employeeTwo)

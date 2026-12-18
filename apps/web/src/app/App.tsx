@@ -56,7 +56,11 @@ export function App() {
       <p className="status" data-status={status} role="status">{statusText[status]}</p>
       {session === 'loading' && <p role="status">Checking your session…</p>}
       {session === 'unavailable' && <p role="status">Sign-in is unavailable.</p>}
-      {session === 'signed-out' && <p><a href="/api/auth/login">Sign in</a></p>}
+      {session === 'signed-out' && (
+        <form action="/api/auth/login" method="post">
+          <button type="submit">Sign in</button>
+        </form>
+      )}
       {session === 'signed-in' && (
         <form action="/api/auth/logout" method="post">
           <p role="status">Signed in</p>

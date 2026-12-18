@@ -3,9 +3,10 @@ import {
   Inject, Injectable, Post, Req, Res, UnauthorizedException, UseGuards,
   type CanActivate, type ExecutionContext,
 } from '@nestjs/common'
-import { ApiOperation, ApiTags } from '@nestjs/swagger'
+import { ApiTags } from '@nestjs/swagger'
 import type { Request, Response } from 'express'
 import { AUTH_CONFIG, LOGIN_LIFETIME_MS, ROLE_CLAIM, SESSION_COOKIE, SESSION_LIFETIME_MS, type AuthConfig } from './auth-config'
+import { ApiAuthCallback, ApiAuthLogin, ApiAuthLogout, ApiAuthMe } from './auth-openapi'
 import { AuthStore } from './auth-store'
 import { OidcClient } from './oidc-client'
 
@@ -34,17 +35,22 @@ export class AuthController {
     return new URL('/api/auth/callback', this.config.origin)
   }
 
+  private requireAppOrigin(req: Request) {
+    if (req.get('Origin') !== this.config.origin) throw new ForbiddenException('Invalid request origin.')
+  }
+
   private saveSession(req: Request) {
     return new Promise<void>((resolve, reject) => {
       req.session.save((error) => error ? reject(error) : resolve())
     })
   }
 
-  @Get('login')
+  @Post('login')
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Redirect to Keycloak sign-in' })
+  @ApiAuthLogin()
   async login(@Req() req: Request, @Res() res: Response) {
-    if (activeSession(req)) return res.redirect('/')
+    this.requireAppOrigin(req)
+    if (activeSession(req)) return res.redirect(303, '/')
     const { oidc, client } = await this.keycloak.connect().catch(() => {
       throw new BadGatewayException('Keycloak is unavailable.')
     })
@@ -63,13 +69,13 @@ export class AuthController {
       code_challenge_method: 'S256',
     })
     await this.saveSession(req)
-    return res.redirect(url.href)
+    return res.redirect(303, url.href)
   }
 
   @Get('callback')
   @Header('Cache-Control', 'no-store')
   @Header('Referrer-Policy', 'no-referrer')
-  @ApiOperation({ summary: 'Complete Keycloak sign-in' })
+  @ApiAuthCallback()
   async callback(@Req() req: Request, @Res() res: Response) {
     const { state } = req.query
     if (!req.session.loginStarted || typeof state !== 'string' || !/^[\w-]{43}$/.test(state)) {
@@ -110,7 +116,7 @@ export class AuthController {
   @Get('me')
   @UseGuards(SessionGuard)
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Get the signed-in employee' })
+  @ApiAuthMe()
   me(@Req() req: Request) {
     return { employeeId: req.session.employeeId }
   }
@@ -119,9 +125,9 @@ export class AuthController {
   @UseGuards(SessionGuard)
   @Header('Cache-Control', 'no-store')
   @Header('Referrer-Policy', 'no-referrer')
-  @ApiOperation({ summary: 'Delete the application session and redirect to Keycloak sign-out' })
+  @ApiAuthLogout()
   async logout(@Req() req: Request, @Res() res: Response) {
-    if (req.get('Origin') !== this.config.origin) throw new ForbiddenException('Invalid request origin.')
+    this.requireAppOrigin(req)
     const idToken = req.session.idToken
     await new Promise<void>((resolve, reject) => {
       req.session.destroy((error) => error ? reject(error) : resolve())
