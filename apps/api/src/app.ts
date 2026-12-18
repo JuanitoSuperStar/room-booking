@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { NestFactory } from '@nestjs/core'
 import type { NestExpressApplication } from '@nestjs/platform-express'
+import type { Express } from 'express'
 import { AppModule } from './app.module'
 import { AuthModule } from './auth/auth.module'
 import { AuthStore } from './auth/auth-store'
@@ -21,7 +22,12 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
   configureOpenApi(app)
 
   const webRoot = resolve(__dirname, '../../web/dist')
-  if (existsSync(resolve(webRoot, 'index.html'))) app.useStaticAssets(webRoot)
+  const webIndex = resolve(webRoot, 'index.html')
+  if (existsSync(webIndex)) {
+    app.useStaticAssets(webRoot)
+    const server: Express = app.getHttpAdapter().getInstance()
+    server.get(['/dashboard', '/availability'], (_req, res) => res.sendFile(webIndex))
+  }
 
   return app
 }
