@@ -15,11 +15,11 @@ docker compose up --build
 - [OpenAPI JSON](http://localhost:3000/api/openapi.json)
 - [Keycloak demo account console](http://localhost:8080/realms/room-booking/account/)
 
-Compose starts the application, PostgreSQL, and Keycloak and applies the application database migrations. Copy `.env.example` to `.env` to override ports or local credentials. Run `docker compose down` to stop the services.
+Compose starts the application, PostgreSQL, and Keycloak and applies the application database migrations and seeds the three meeting rooms. Copy `.env.example` to `.env` to override ports or local credentials. Run `docker compose down` to stop the services.
 
 ### Try sign-in and sign-out
 
-Open the web app using `localhost` and select **Sign in**. Use either `employee-one` with `employee_one_dev` or `employee-two` with `employee_two_dev`, or use the passwords you configured in `.env`. After signing in, browse to [the protected profile endpoint](http://localhost:3000/api/auth/me) to see your employee ID. Return to the web app and select **Sign out**. The profile endpoint should now return HTTP 401. Repeat with the second account to see a different employee ID.
+Open the web app using `localhost` and select **Continue with Keycloak**. Use either `employee-one` with `employee_one_dev` or `employee-two` with `employee_two_dev`, or use the passwords you configured in `.env`. After signing in, the availability page displays each meeting room and its daily agenda in Bolivia time. Select a room and date to explore available, occupied and past slots. You can also browse to [the protected profile endpoint](http://localhost:3000/api/auth/me) to see your employee ID. Return to the web app and select **Sign out**. The profile endpoint should now return HTTP 401. Repeat with the second account to see a different employee ID.
 
 ### Local Keycloak
 
@@ -41,7 +41,7 @@ npm ci
 npm run infra:up
 ```
 
-The command starts PostgreSQL and Keycloak, applies the database migrations, and configures the app's database role and Keycloak client.
+The command starts PostgreSQL and Keycloak, applies the database migrations, seeds the meeting rooms, and configures the app's database role and Keycloak client.
 
 In one terminal, from the repository root:
 
@@ -96,15 +96,16 @@ The backend design is a modular monolith. The booking module uses ports and adap
 npm test
 ```
 
-The foundation test builds both workspaces and checks the served web page, health endpoint, Swagger UI, and OpenAPI document. CI also builds and starts the Compose services.
+The test command builds both workspaces, checks the served web page, health endpoint, Swagger UI and OpenAPI document, and runs the availability UI tests. CI also builds and starts the Compose services.
 
 To check the migration and seed locally, set `DATABASE_URL` to a fresh test database with the migrations and seed applied, then run `npm run test:db`. CI performs these checks with PostgreSQL 17.
 
-With the Compose stack running and npm dependencies installed, run `node --env-file-if-exists=.env tests/keycloak-smoke.mjs` to check realm discovery, sign-in for both demo employees, and Keycloak database isolation. CI runs the check against a fresh volume and against an existing application volume with a booking. Run `npm run test:auth` against the running development stack to exercise the application's full authentication flow, including a temporary Keycloak account without the employee role.
+With the Compose stack running and npm dependencies installed, run `node --env-file-if-exists=.env tests/keycloak-smoke.mjs` to check realm discovery, sign-in for both demo employees, and Keycloak database isolation. CI runs the check against a fresh volume and against an existing application volume with a booking. Run `npm run test:auth` against the running development stack to exercise the application's full authentication flow, including a temporary Keycloak account without the employee role, and the authenticated room availability endpoints.
 
 ## Project documentation
 
 - [Continue work from another chat or computer](docs/PROJECT_STATUS.md)
 - [V1 acceptance criteria](docs/v1-acceptance-criteria.md)
 - [Authentication API](docs/api/authentication.md)
+- [Room availability API](docs/api/room-availability.md)
 - [Create booking contract](docs/api/create-booking.md)

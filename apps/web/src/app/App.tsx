@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { Mountain } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { RoomAvailability } from '../features/availability/RoomAvailability'
 
 const statusText = {
   pending: 'Checking the API…',
@@ -11,6 +13,12 @@ type SessionStatus = 'loading' | 'signed-in' | 'signed-out' | 'unavailable'
 export function App() {
   const [status, setStatus] = useState<keyof typeof statusText>('pending')
   const [session, setSession] = useState<SessionStatus>('loading')
+  const [expired, setExpired] = useState(false)
+
+  const onSessionExpired = useCallback(() => {
+    setExpired(true)
+    setSession('signed-out')
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -51,23 +59,42 @@ export function App() {
   }, [])
 
   return (
-    <main className="workspace">
-      <h1>Room Booking</h1>
-      <p className="status" data-status={status} role="status">{statusText[status]}</p>
-      {session === 'loading' && <p role="status">Checking your session…</p>}
-      {session === 'unavailable' && <p role="status">Sign-in is unavailable.</p>}
-      {session === 'signed-out' && (
-        <form action="/api/auth/login" method="post">
-          <button type="submit">Sign in</button>
-        </form>
+    <div className="workspace">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark"><Mountain aria-hidden="true" /></span>
+          <span>Room Booking</span>
+        </div>
+        {session === 'signed-in' && (
+          <form action="/api/auth/logout" method="post">
+            <button className="quiet" type="submit">Sign out</button>
+          </form>
+        )}
+      </header>
+      {session === 'signed-in' ? <RoomAvailability onSessionExpired={onSessionExpired} /> : (
+        <main className="login">
+          <section className="hero">
+            <div className="hero-content"><h1>Room <em>Booking</em></h1></div>
+          </section>
+          <div className="login-panel">
+            <h2>Sign in to Room Booking</h2>
+            {session === 'loading' && <p role="status">Checking your session…</p>}
+            {session === 'unavailable' && <p role="status">Sign-in is unavailable.</p>}
+            {session === 'signed-out' && (
+              <>
+                {expired && <p role="status">Your session has expired. Please sign in again.</p>}
+                <form action="/api/auth/login" method="post">
+                  <button className="primary" type="submit">Continue with Keycloak</button>
+                </form>
+              </>
+            )}
+          </div>
+        </main>
       )}
-      {session === 'signed-in' && (
-        <form action="/api/auth/logout" method="post">
-          <p role="status">Signed in</p>
-          <button type="submit">Sign out</button>
-        </form>
-      )}
-      <p><a href="/api/docs">Explore the API</a></p>
-    </main>
+      <footer>
+        <p className="status" data-status={status} role="status">{statusText[status]}</p>
+        <a href="/api/docs">Explore the API</a>
+      </footer>
+    </div>
   )
 }

@@ -24,3 +24,5 @@ GRANT USAGE ON SCHEMA public TO room_booking_app;
 GRANT SELECT, INSERT ON employees TO room_booking_app;
 GRANT UPDATE (oidc_subject) ON employees TO room_booking_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON app_sessions, oidc_login_attempts TO room_booking_app;
+GRANT SELECT (id, name) ON rooms TO room_booking_app;
+GRANT SELECT (room_id, starts_at, ends_at, canceled_at) ON bookings TO room_booking_app;

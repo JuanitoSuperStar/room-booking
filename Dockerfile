@@ -7,7 +7,7 @@ RUN npm ci
 
 FROM dependencies AS migrations
 COPY apps/api/migrations ./apps/api/migrations
-COPY apps/api/src/database/migrate.ts ./apps/api/src/database/migrate.ts
+COPY apps/api/src/database ./apps/api/src/database
 USER node
 CMD ["node", "--import", "tsx", "apps/api/src/database/migrate.ts"]
 

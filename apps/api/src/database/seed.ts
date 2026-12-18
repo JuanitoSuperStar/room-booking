@@ -1,12 +1,5 @@
-import { drizzle } from 'drizzle-orm/node-postgres'
 import { Pool } from 'pg'
-import { rooms } from './schema'
-
-const demoRooms = [
-  { id: 'room-andes', name: 'Andes' },
-  { id: 'room-sajama', name: 'Sajama' },
-  { id: 'room-tunari', name: 'Tunari' },
-]
+import { seedDemoRooms } from './demo-rooms'
 
 async function seedRooms() {
   const connectionString = process.env.DATABASE_URL
@@ -14,7 +7,7 @@ async function seedRooms() {
 
   const pool = new Pool({ connectionString })
   try {
-    await drizzle(pool).insert(rooms).values(demoRooms).onConflictDoNothing({ target: rooms.id })
+    await seedDemoRooms(pool)
   } finally {
     await pool.end()
   }

@@ -17,7 +17,7 @@ const errorSchema = {
   },
 }
 
-function jsonError(statusCode: number, message: string, error?: string) {
+export function jsonError(statusCode: number, message: string, error?: string) {
   return {
     content: {
       'application/json': {
@@ -32,7 +32,7 @@ function location(description: string, example: string) {
   return { description, schema: { type: 'string', format: 'uri-reference' }, example }
 }
 
-const unauthorizedSession = {
+export const unauthorizedSession = {
   description: 'The application session is missing or expired.',
   ...jsonError(401, 'Unauthorized'),
 }
