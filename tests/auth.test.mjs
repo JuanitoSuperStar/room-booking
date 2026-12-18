@@ -266,12 +266,14 @@ test('AC-02 returns private daily availability for an authenticated employee', a
   for (const invalid of ['', '2026-02-30', '0000-01-01', '2030-1-7', '2030-01-07&date=2030-01-08']) {
     const response = await client.visit(path(room, invalid))
     assert.equal(response.status, 400)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
     assert.deepEqual(await response.json(), { statusCode: 400, message: 'Date must be a valid YYYY-MM-DD calendar date.', error: 'Bad Request' })
   }
   const missingDate = await client.visit(`${origin}/api/rooms/${room}/availability`)
   assert.equal(missingDate.status, 400)
   const missingRoom = await client.visit(path('missing-room', weekend))
   assert.equal(missingRoom.status, 404)
+  assert.equal(missingRoom.headers.get('cache-control'), 'no-store')
   assert.deepEqual(await missingRoom.json(), { statusCode: 404, message: 'Room not found.', error: 'Not Found' })
 
   const response = await client.visit(path(room, day))

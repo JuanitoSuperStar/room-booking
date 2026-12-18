@@ -1,5 +1,5 @@
 import { Injectable, UnauthorizedException, type CanActivate, type ExecutionContext } from '@nestjs/common'
-import type { Request } from 'express'
+import type { Request, Response } from 'express'
 
 export function activeSession(req: Request) {
   return !!req.session.employeeId && !!req.session.idToken && (req.session.expiresAt ?? 0) > Date.now()
@@ -8,7 +8,9 @@ export function activeSession(req: Request) {
 @Injectable()
 export class SessionGuard implements CanActivate {
   canActivate(context: ExecutionContext) {
-    if (!activeSession(context.switchToHttp().getRequest<Request>())) throw new UnauthorizedException()
+    const http = context.switchToHttp()
+    http.getResponse<Response>().setHeader('Cache-Control', 'no-store')
+    if (!activeSession(http.getRequest<Request>())) throw new UnauthorizedException()
     return true
   }
 }

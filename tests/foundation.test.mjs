@@ -99,6 +99,7 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.match(operation.description, /fetch\(/)
       const response = await fetch(base + path)
       assert.equal(response.status, 401)
+      assert.equal(response.headers.get('cache-control'), 'no-store')
       assert.deepEqual(await response.json(), operation.responses['401'].content['application/json'].example)
     }
     assert.ok(availability.parameters.some(p => p.name === 'roomId' && p.in === 'path' && p.required))
