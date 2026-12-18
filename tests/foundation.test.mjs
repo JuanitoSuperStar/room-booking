@@ -81,6 +81,29 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.equal(response.status, status)
       assert.deepEqual(await response.json(), operation.responses[status].content['application/json'].example)
     }
+    const rooms = contract.paths['/api/rooms'].get
+    const availability = contract.paths['/api/rooms/{roomId}/availability'].get
+    assert.deepEqual(Object.keys(rooms.responses), ['200', '401'])
+    assert.deepEqual(Object.keys(availability.responses), ['200', '400', '401', '404'])
+    assert.equal(rooms.responses['200'].content['application/json'].example.length, 3)
+    const daily = availability.responses['200'].content['application/json']
+    assert.deepEqual(daily.schema.properties.slots.items.properties.status.enum, ['available', 'occupied', 'past'])
+    assert.equal(daily.examples.weekday.value.slots.length, 20)
+    assert.equal(daily.examples.weekend.value.openingHours, null)
+    assert.deepEqual(daily.examples.weekend.value.slots, [])
+    for (const [path, operation] of [
+      ['/api/rooms', rooms],
+      ['/api/rooms/room-andes/availability?date=2030-01-07', availability],
+    ]) {
+      assert.deepEqual(operation.security, [{ roomBookingSession: [] }])
+      assert.match(operation.description, /fetch\(/)
+      const response = await fetch(base + path)
+      assert.equal(response.status, 401)
+      assert.deepEqual(await response.json(), operation.responses['401'].content['application/json'].example)
+    }
+    assert.ok(availability.parameters.some(p => p.name === 'roomId' && p.in === 'path' && p.required))
+    assert.ok(availability.parameters.some(p => p.name === 'date' && p.in === 'query' && p.required))
+
     const foreignLogin = await fetch(base + '/api/auth/login', {
       method: 'POST', headers: { Origin: 'http://other.example.test' },
     })

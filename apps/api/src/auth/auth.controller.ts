@@ -1,7 +1,6 @@
 import {
   BadGatewayException, BadRequestException, Controller, ForbiddenException, Get, Header,
-  Inject, Injectable, Post, Req, Res, UnauthorizedException, UseGuards,
-  type CanActivate, type ExecutionContext,
+  Inject, Post, Req, Res, UnauthorizedException, UseGuards,
 } from '@nestjs/common'
 import { ApiTags } from '@nestjs/swagger'
 import type { Request, Response } from 'express'
@@ -9,18 +8,7 @@ import { AUTH_CONFIG, LOGIN_LIFETIME_MS, ROLE_CLAIM, SESSION_COOKIE, SESSION_LIF
 import { ApiAuthCallback, ApiAuthLogin, ApiAuthLogout, ApiAuthMe } from './auth-openapi'
 import { AuthStore } from './auth-store'
 import { OidcClient } from './oidc-client'
-
-function activeSession(req: Request) {
-  return !!req.session.employeeId && !!req.session.idToken && (req.session.expiresAt ?? 0) > Date.now()
-}
-
-@Injectable()
-export class SessionGuard implements CanActivate {
-  canActivate(context: ExecutionContext) {
-    if (!activeSession(context.switchToHttp().getRequest<Request>())) throw new UnauthorizedException()
-    return true
-  }
-}
+import { activeSession, SessionGuard } from './session.guard'
 
 @ApiTags('Authentication')
 @Controller('auth')

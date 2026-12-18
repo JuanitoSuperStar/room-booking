@@ -203,3 +203,110 @@ test('invalid credentials and users without the employee role cannot access the 
     await database.end()
   }
 })
+
+test('AC-02 returns private daily availability for an authenticated employee', async (t) => {
+  const client = browser()
+  const path = (room, date) => `${origin}/api/rooms/${room}/availability?date=${date}`
+  assert.equal((await client.visit(`${origin}/api/rooms`)).status, 401)
+  assert.equal((await client.visit(path('room-andes', '2030-01-07'))).status, 401)
+  await signIn(client, ...accounts[0])
+
+  const list = await client.visit(`${origin}/api/rooms`)
+  assert.equal(list.status, 200)
+  assert.deepEqual(await list.json(), [
+    { id: 'room-andes', name: 'Andes' },
+    { id: 'room-sajama', name: 'Sajama' },
+    { id: 'room-tunari', name: 'Tunari' },
+  ])
+
+  const database = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432),
+    database: 'room_booking', user: 'room_booking',
+    password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await database.connect()
+  const fixtureId = randomUUID()
+  const room = `test-${fixtureId}`
+  const otherRoom = room + '-other'
+  t.after(async () => {
+    try {
+      await database.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [room, otherRoom])
+      await database.query('DELETE FROM rooms WHERE id IN ($1, $2)', [room, otherRoom])
+      await database.query('DELETE FROM employees WHERE id = $1', [fixtureId])
+    } finally {
+      await database.end()
+    }
+  })
+
+  const monday = new Date()
+  monday.setUTCDate(monday.getUTCDate() + 7)
+  while (monday.getUTCDay() !== 1) monday.setUTCDate(monday.getUTCDate() + 1)
+  const day = monday.toISOString().slice(0, 10)
+  const saturday = new Date(monday)
+  saturday.setUTCDate(saturday.getUTCDate() + 5)
+  const weekend = saturday.toISOString().slice(0, 10)
+  const elapsedDay = '2020-01-06'
+
+  await database.query('INSERT INTO employees (id, oidc_issuer, oidc_subject) VALUES ($1, $2, $3)', [fixtureId, 'https://identity.example.test', fixtureId])
+  await database.query("INSERT INTO rooms (id, name) VALUES ($1, 'Test room'), ($2, 'Test other room')", [room, otherRoom])
+  await database.query(`
+    INSERT INTO bookings (room_id, employee_id, starts_at, ends_at, title, canceled_at)
+    VALUES ($1, $3, $4, $5, 'Private meeting', NULL),
+           ($1, $3, $6, $7, 'Canceled meeting', CURRENT_TIMESTAMP),
+           ($2, $3, $8, $9, 'Other room meeting', NULL),
+           ($1, $3, $10, $11, 'Elapsed meeting', NULL)
+  `, [
+    room, otherRoom, fixtureId,
+    `${day}T10:00:00-04:00`, `${day}T11:00:00-04:00`,
+    `${day}T12:00:00-04:00`, `${day}T12:30:00-04:00`,
+    `${day}T14:00:00-04:00`, `${day}T15:00:00-04:00`,
+    `${elapsedDay}T10:00:00-04:00`, `${elapsedDay}T10:30:00-04:00`,
+  ])
+
+  for (const invalid of ['', '2026-02-30', '0000-01-01', '2030-1-7', '2030-01-07&date=2030-01-08']) {
+    const response = await client.visit(path(room, invalid))
+    assert.equal(response.status, 400)
+    assert.deepEqual(await response.json(), { statusCode: 400, message: 'Date must be a valid YYYY-MM-DD calendar date.', error: 'Bad Request' })
+  }
+  const missingDate = await client.visit(`${origin}/api/rooms/${room}/availability`)
+  assert.equal(missingDate.status, 400)
+  const missingRoom = await client.visit(path('missing-room', weekend))
+  assert.equal(missingRoom.status, 404)
+  assert.deepEqual(await missingRoom.json(), { statusCode: 404, message: 'Room not found.', error: 'Not Found' })
+
+  const response = await client.visit(path(room, day))
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const schedule = await response.json()
+  assert.deepEqual(Object.keys(schedule).sort(), ['date', 'openingHours', 'roomId', 'slots', 'timeZone'])
+  assert.equal(schedule.roomId, room)
+  assert.equal(schedule.date, day)
+  assert.equal(schedule.timeZone, 'America/La_Paz')
+  assert.deepEqual(schedule.openingHours, { startTime: '08:00', endTime: '18:00' })
+  assert.equal(schedule.slots.length, 20)
+  assert.deepEqual(schedule.slots[0], { startTime: '08:00', endTime: '08:30', status: 'available' })
+  assert.deepEqual(schedule.slots.at(-1), { startTime: '17:30', endTime: '18:00', status: 'available' })
+  assert.deepEqual(schedule.slots.filter(slot => slot.status === 'occupied').map(slot => slot.startTime), ['10:00', '10:30'])
+  assert.ok(schedule.slots.every(slot => Object.keys(slot).sort().join(',') === 'endTime,startTime,status'))
+  const other = await (await client.visit(path(otherRoom, day))).json()
+  assert.deepEqual(other.slots.filter(slot => slot.status === 'occupied').map(slot => slot.startTime), ['14:00', '14:30'])
+  const runtime = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432),
+    database: 'room_booking', user: 'room_booking_app',
+    password: process.env.APP_DB_PASSWORD ?? 'room_booking_app_dev',
+  })
+  await runtime.connect()
+  try {
+    await assert.rejects(runtime.query('SELECT title, employee_id FROM bookings'), { code: '42501' })
+  } finally {
+    await runtime.end()
+  }
+
+  const closed = await (await client.visit(path(room, weekend))).json()
+  assert.deepEqual(closed, { roomId: room, date: weekend, timeZone: 'America/La_Paz', openingHours: null, slots: [] })
+  const elapsed = await (await client.visit(path(room, elapsedDay))).json()
+  assert.equal(elapsed.slots.length, 20)
+  assert.ok(elapsed.slots.every(slot => slot.status === 'past'))
+  await signOut(client)
+  assert.equal((await client.visit(path(room, day))).status, 401)
+})
