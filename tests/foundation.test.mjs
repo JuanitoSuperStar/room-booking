@@ -17,7 +17,15 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     )
 
     assert.equal(home.status, 200)
-    assert.match(await home.text(), /<title>Room Booking<\/title>/)
+    const homeHtml = await home.text()
+    assert.match(homeHtml, /<title>Room Booking<\/title>/)
+    for (const path of ['/dashboard', '/availability?room=room-andes&date=2030-01-07']) {
+      const page = await fetch(base + path)
+      assert.equal(page.status, 200)
+      assert.equal(await page.text(), homeHtml)
+    }
+    assert.equal((await fetch(base + '/api/unknown-route')).status, 404)
+    assert.equal((await fetch(base + '/unknown-page')).status, 404)
     assert.equal(health.status, 200)
     assert.deepEqual(await health.json(), { status: 'ok' })
     assert.equal(openApi.status, 200)

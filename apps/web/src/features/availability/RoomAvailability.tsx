@@ -1,21 +1,10 @@
-import { ChevronLeft, ChevronRight, Clock3, Mountain, Sunrise, Trees } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { dateLabel, getJson, isCalendarDate, moveDate, officeDate, SessionExpired, type Availability, type Room, type Slot } from './availability'
-
-const roomIcons = {
-  'room-andes': Mountain,
-  'room-sajama': Sunrise,
-  'room-tunari': Trees,
-}
+import { ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { dateLabel, isCalendarDate, moveDate, officeDate, type Availability, type Slot } from './availability'
+import { DayStrip, RoomIcon, nextAvailable } from './RoomVisuals'
+import { useRoomSchedules } from './useRoomSchedules'
 
 const statusLabels = { available: 'Available', occupied: 'Occupied', past: 'Past' }
-
-type Snapshot = {
-  date: string
-  rooms: Room[]
-  attempt: number
-  schedules: Availability[] | null
-}
 
 function ScheduleSlots({ slots, title }: { slots: Slot[]; title: string }) {
   return (
@@ -48,9 +37,7 @@ function Schedule({ availability }: { availability: Availability }) {
       {openingHours && (
         <>
           <div className="overview" aria-hidden="true">
-            <div className="bars">
-              {slots.map(slot => <span key={slot.startTime} data-state={slot.status} />)}
-            </div>
+            <DayStrip slots={slots} />
             <div className="axis"><span>{openingHours.startTime}</span><span>12:00</span><span>{openingHours.endTime}</span></div>
           </div>
           <div className="periods">
@@ -63,65 +50,21 @@ function Schedule({ availability }: { availability: Availability }) {
   )
 }
 
-function nextAvailable(availability: Availability | undefined, pending: boolean) {
-  if (!availability) return pending ? 'Loading times…' : 'Unable to load'
-  if (!availability.openingHours) return 'Closed'
-  const next = availability.slots.find(slot => slot.status === 'available')
-  return next ? `Next at ${next.startTime}` : 'No open times'
-}
-
 export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () => void }) {
-  const [rooms, setRooms] = useState<Room[] | null>(null)
-  const [roomError, setRoomError] = useState(false)
-  const [selectedId, setSelectedId] = useState('')
-  const [date, setDate] = useState(officeDate)
-  const [attempt, setAttempt] = useState(0)
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const [params, setParams] = useSearchParams()
+  const requestedDate = params.get('date') ?? ''
+  const date = isCalendarDate(requestedDate) ? requestedDate : officeDate()
+  const { rooms, roomError, schedules, failed, loading, refresh } = useRoomSchedules(date, onSessionExpired)
+  const selected = rooms?.find(room => room.id === params.get('room')) ?? rooms?.[0]
+  const selectedId = selected?.id
+  const availability = schedules?.find(schedule => schedule.roomId === selectedId)
 
-  useEffect(() => {
-    if (rooms !== null) return
-    const controller = new AbortController()
-    const { signal } = controller
-    getJson<Room[]>('/api/rooms', signal).then(result => {
-      if (signal.aborted) return
-      setRooms(result)
-      setSelectedId(result[0]?.id ?? '')
-    }).catch(error => {
-      if (signal.aborted) return
-      if (error instanceof SessionExpired) onSessionExpired()
-      else setRoomError(true)
-    })
-    return () => controller.abort()
-  }, [rooms, attempt, onSessionExpired])
+  function selectDate(next: string) {
+    setParams({ ...(selectedId ? { room: selectedId } : {}), date: next })
+  }
 
-  useEffect(() => {
-    if (!rooms?.length) return
-    const controller = new AbortController()
-    const { signal } = controller
-    const requests = rooms.map(room => getJson<Availability>(
-      `/api/rooms/${encodeURIComponent(room.id)}/availability?date=${encodeURIComponent(date)}`, signal,
-    ))
-    Promise.allSettled(requests).then(results => {
-      if (signal.aborted) return
-      if (results.some(result => result.status === 'rejected' && result.reason instanceof SessionExpired)) {
-        onSessionExpired()
-        return
-      }
-      const schedules = results.every(result => result.status === 'fulfilled')
-        ? results.map(result => result.value) : null
-      setSnapshot({ date, rooms, attempt, schedules })
-    })
-    return () => controller.abort()
-  }, [rooms, date, attempt, onSessionExpired])
-
-  const current = snapshot?.date === date && snapshot.rooms === rooms && snapshot.attempt === attempt ? snapshot : null
-  const selected = rooms?.find(room => room.id === selectedId)
-  const availability = current?.schedules?.find(schedule => schedule.roomId === selectedId)
-  const failed = roomError || current?.schedules === null
-
-  function retry() {
-    setRoomError(false)
-    setAttempt(value => value + 1)
+  function selectRoom(id: string) {
+    setParams({ room: id, date })
   }
 
   return (
@@ -140,14 +83,13 @@ export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () =>
           {rooms?.length ? (
             <div className="room-grid">
               {rooms.map(room => {
-                const Icon = roomIcons[room.id as keyof typeof roomIcons] ?? Mountain
                 return (
                   <label key={room.id} className="room-card" data-room={room.id}>
-                    <input type="radio" name="room" value={room.id} checked={room.id === selectedId} onChange={() => setSelectedId(room.id)} />
-                    <span className="room-icon"><Icon aria-hidden="true" /></span>
+                    <input type="radio" name="room" value={room.id} checked={room.id === selectedId} onChange={() => selectRoom(room.id)} />
+                    <RoomIcon roomId={room.id} />
                     <span className="room-text">
                       <strong>{room.name}</strong>
-                      <small>{nextAvailable(current?.schedules?.find(schedule => schedule.roomId === room.id), current === null)}</small>
+                      <small>{nextAvailable(schedules?.find(schedule => schedule.roomId === room.id), loading)}</small>
                     </span>
                   </label>
                 )
@@ -167,18 +109,18 @@ export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () =>
             <div className="date-controls">
               <label htmlFor="availability-date">Date</label>
               <div className="date-inputs">
-                <button className="arrow" type="button" aria-label="Previous day" disabled={date === '0001-01-01'} onClick={() => setDate(moveDate(date, -1))}><ChevronLeft aria-hidden="true" /></button>
+                <button className="arrow" type="button" aria-label="Previous day" disabled={date === '0001-01-01'} onClick={() => selectDate(moveDate(date, -1))}><ChevronLeft aria-hidden="true" /></button>
                 <input id="availability-date" type="date" min="0001-01-01" max="9999-12-31" value={date} onChange={event => {
-                  if (isCalendarDate(event.target.value)) setDate(event.target.value)
+                  if (isCalendarDate(event.target.value)) selectDate(event.target.value)
                 }} />
-                <button className="arrow" type="button" aria-label="Next day" disabled={date === '9999-12-31'} onClick={() => setDate(moveDate(date, 1))}><ChevronRight aria-hidden="true" /></button>
+                <button className="arrow" type="button" aria-label="Next day" disabled={date === '9999-12-31'} onClick={() => selectDate(moveDate(date, 1))}><ChevronRight aria-hidden="true" /></button>
               </div>
             </div>
           </div>
           {failed ? (
             <div className="message failure">
               <p role="alert">Unable to load availability.</p>
-              <button className="quiet" type="button" onClick={retry}>Retry</button>
+              <button className="quiet" type="button" onClick={refresh}>Retry</button>
             </div>
           ) : availability ? (
             <Schedule availability={availability} />
