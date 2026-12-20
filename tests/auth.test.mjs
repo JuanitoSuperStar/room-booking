@@ -184,6 +184,12 @@ test('invalid credentials and users without the employee role cannot access the 
   const callback = redirect(await submit(client, noRoleAction, noRole.username, noRole.password), keycloak)
   assert.equal((await client.visit(callback)).status, 403)
   assert.equal((await me(client)).status, 401)
+  const deniedBooking = await client.visit(`${origin}/api/bookings`, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roomId: 'room-andes', date: '2030-01-07', startTime: '10:00', durationMinutes: 60 }),
+  })
+  assert.equal(deniedBooking.status, 401)
+  assert.equal((await deniedBooking.json()).code, 'AUTHENTICATION_REQUIRED')
 
   const database = new pg.Client({
     host: '127.0.0.1',
@@ -311,4 +317,133 @@ test('AC-02 returns private daily availability for an authenticated employee', a
   assert.ok(elapsed.slots.every(slot => slot.status === 'past'))
   await signOut(client)
   assert.equal((await client.visit(path(room, day))).status, 401)
+})
+
+test('AC-03/04/05 creates employee-owned bookings and resolves overlaps atomically', async t => {
+  const first = browser(), second = browser()
+  const firstEmployee = await signIn(first, ...accounts[0])
+  const secondEmployee = await signIn(second, ...accounts[1])
+  const admin = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking', password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await admin.connect()
+  const roomId = `booking-test-${randomUUID()}`
+  const otherRoomId = roomId + '-other'
+  t.after(async () => {
+    try {
+      await admin.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
+      await admin.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
+    } finally {
+      await admin.end()
+    }
+  })
+  await admin.query("INSERT INTO rooms (id, name) VALUES ($1, 'Booking test room'), ($2, 'Other booking test room')", [roomId, otherRoomId])
+  const monday = new Date()
+  monday.setUTCDate(monday.getUTCDate() + 7)
+  while (monday.getUTCDay() !== 1) monday.setUTCDate(monday.getUTCDate() + 1)
+  const date = monday.toISOString().slice(0, 10)
+  const saturday = new Date(monday)
+  saturday.setUTCDate(saturday.getUTCDate() + 5)
+  const weekend = saturday.toISOString().slice(0, 10)
+  const input = { roomId, date, startTime: '10:00', durationMinutes: 60, title: 'Private planning' }
+  const endpoint = origin + '/api/bookings'
+  const post = (client, body, requestOrigin = origin) => client.visit(endpoint, {
+    method: 'POST', headers: { Origin: requestOrigin, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  async function assertError(response, status, code) {
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const body = await response.json()
+    assert.deepEqual(Object.keys(body).sort(), ['code', 'message'])
+    assert.equal(body.code, code)
+    assert.ok(body.message)
+  }
+  await assertError(await post(browser(), input), 401, 'AUTHENTICATION_REQUIRED')
+  await assertError(await post(first, input, 'http://other.example.test'), 403, 'INVALID_ORIGIN')
+  await assertError(await first.visit(endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), 403, 'INVALID_ORIGIN')
+  await assertError(await first.visit(endpoint, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'text/plain' }, body: JSON.stringify(input),
+  }), 400, 'INVALID_BOOKING')
+  await assertError(await first.visit(endpoint, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{"truncated"',
+  }), 400, 'INVALID_BOOKING')
+
+  for (const [client, requestOrigin, status, code] of [
+    [browser(), origin, 401, 'AUTHENTICATION_REQUIRED'],
+    [first, 'http://other.example.test', 403, 'INVALID_ORIGIN'],
+    [first, origin, 400, 'INVALID_BOOKING'],
+  ]) {
+    await assertError(await client.visit(endpoint, {
+      method: 'POST', headers: { Origin: requestOrigin, 'Content-Type': 'application/json; charset=bogus' },
+      body: JSON.stringify(input),
+    }), status, code)
+  }
+
+  for (const invalid of [
+    null, [], {}, { ...input, employeeId: secondEmployee }, { ...input, id: randomUUID() },
+    { ...input, title: null }, { ...input, title: 5 }, { ...input, title: 'bad\u0000title' },
+    { ...input, roomId: '' }, { ...input, date: '2030-02-30' }, { ...input, date: weekend }, { ...input, date: '2020-01-06' },
+    { ...input, startTime: '07:30' }, { ...input, startTime: '10:15' }, { ...input, startTime: '10:00\n' },
+    { ...input, startTime: '18:00', durationMinutes: 30 }, { ...input, startTime: '17:30' },
+    { ...input, durationMinutes: 45 }, { ...input, durationMinutes: '60' },
+  ]) {
+    const invalidResponse = await post(first, invalid)
+    assert.equal(invalidResponse.status, 400, `Invalid input should be rejected: ${JSON.stringify(invalid)}`)
+    await assertError(invalidResponse, 400, 'INVALID_BOOKING')
+  }
+  await assertError(await post(first, { ...input, roomId: 'missing-room' }), 404, 'ROOM_NOT_FOUND')
+  assert.equal((await admin.query('SELECT id FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])).rowCount, 0)
+
+  const competing = { ...input, startTime: '10:30', title: 'Other private title' }
+  const responses = await Promise.all([post(first, input), post(second, competing)])
+  assert.deepEqual(responses.map(response => response.status).sort(), [201, 409])
+  const index = responses.findIndex(response => response.status === 201)
+  const winner = [input, competing][index]
+  const owner = [firstEmployee, secondEmployee][index]
+  const booking = await responses[index].json()
+  assert.match(booking.id, /^[a-f\d-]{36}$/i)
+  const endTime = index === 0 ? '11:00' : '11:30'
+  assert.deepEqual(booking, { id: booking.id, ...winner, endTime })
+  await assertError(responses[1 - index], 409, 'BOOKING_CONFLICT')
+
+  const { rows: [saved] } = await admin.query(`
+    SELECT id, employee_id, title, starts_at, ends_at FROM bookings WHERE room_id = $1
+  `, [roomId])
+  assert.equal(saved.id, booking.id)
+  assert.equal(saved.employee_id, owner)
+  assert.equal(saved.title, winner.title)
+  assert.equal(saved.starts_at.toISOString().slice(0, 16), `${date}T${index === 0 ? '14:00' : '14:30'}`)
+  assert.equal(saved.ends_at.getTime() - saved.starts_at.getTime(), 60 * 60_000)
+
+  const adjacent = await post(second, { roomId, date, startTime: endTime, durationMinutes: 30 })
+  assert.equal(adjacent.status, 201)
+  assert.equal((await adjacent.json()).title, null)
+  const other = await post(first, { ...input, roomId: otherRoomId })
+  assert.equal(other.status, 201)
+  const closing = await post(first, { roomId, date, startTime: '17:30', durationMinutes: 30 })
+  assert.equal(closing.status, 201)
+  assert.equal((await closing.json()).endTime, '18:00')
+
+  const schedule = await (await second.visit(`${origin}/api/rooms/${roomId}/availability?date=${date}`)).json()
+  assert.ok(schedule.slots.some(slot => slot.startTime === winner.startTime && slot.status === 'occupied'))
+  assert.ok(!JSON.stringify(schedule).includes(winner.title))
+  assert.ok(!JSON.stringify(schedule).includes(owner))
+
+  const runtime = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking_app', password: process.env.APP_DB_PASSWORD ?? 'room_booking_app_dev',
+  })
+  await runtime.connect()
+  try {
+    await assert.rejects(runtime.query('SELECT title FROM bookings'), { code: '42501' })
+    await assert.rejects(runtime.query('SELECT employee_id FROM bookings'), { code: '42501' })
+    await assert.rejects(runtime.query('DELETE FROM bookings WHERE id = $1', [booking.id]), { code: '42501' })
+  } finally {
+    await runtime.end()
+  }
+  await signOut(first)
+  await signOut(second)
 })

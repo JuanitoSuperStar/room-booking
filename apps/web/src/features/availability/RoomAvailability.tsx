@@ -1,20 +1,26 @@
-import { ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
+import { CheckCircle, ChevronLeft, ChevronRight, Clock3, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { dateLabel, isCalendarDate, moveDate, officeDate, type Availability, type Slot } from './availability'
 import { DayStrip, RoomIcon, nextAvailable } from './RoomVisuals'
 import { useRoomSchedules } from './useRoomSchedules'
+import { BookingDialog } from '../bookings/BookingDialog'
+import type { Booking, BookingTarget } from '../bookings/booking'
+import { useToast } from '../../shared/ui/Toast'
 
 const statusLabels = { available: 'Available', occupied: 'Occupied', past: 'Past' }
 
-function ScheduleSlots({ slots, title }: { slots: Slot[]; title: string }) {
+function ScheduleSlots({ slots, title, onSelect }: { slots: Slot[]; title: string; onSelect: (startTime: string) => void }) {
   return (
     <section aria-label={title}>
       <h3>{title}</h3>
       <ol className="slots">
         {slots.map(slot => (
           <li key={slot.startTime} data-state={slot.status}>
-            <time dateTime={slot.startTime}>{slot.startTime}</time>
-            <span>{statusLabels[slot.status]}</span>
+            <button className="slot-button" type="button" disabled={slot.status !== 'available'} onClick={() => onSelect(slot.startTime)}>
+              <time dateTime={slot.startTime}>{slot.startTime}</time>
+              <span>{statusLabels[slot.status]}</span>
+            </button>
           </li>
         ))}
       </ol>
@@ -22,7 +28,7 @@ function ScheduleSlots({ slots, title }: { slots: Slot[]; title: string }) {
   )
 }
 
-function Schedule({ availability }: { availability: Availability }) {
+function Schedule({ availability, onSelect }: { availability: Availability; onSelect: (startTime: string) => void }) {
   const { slots, openingHours } = availability
   const availableCount = slots.filter(slot => slot.status === 'available').length
   const message = !openingHours ? 'Closed on weekends'
@@ -41,8 +47,8 @@ function Schedule({ availability }: { availability: Availability }) {
             <div className="axis"><span>{openingHours.startTime}</span><span>12:00</span><span>{openingHours.endTime}</span></div>
           </div>
           <div className="periods">
-            <ScheduleSlots title="Morning" slots={slots.filter(slot => slot.startTime < '12:00')} />
-            <ScheduleSlots title="Afternoon" slots={slots.filter(slot => slot.startTime >= '12:00')} />
+            <ScheduleSlots title="Morning" onSelect={onSelect} slots={slots.filter(slot => slot.startTime < '12:00')} />
+            <ScheduleSlots title="Afternoon" onSelect={onSelect} slots={slots.filter(slot => slot.startTime >= '12:00')} />
           </div>
         </>
       )}
@@ -58,6 +64,26 @@ export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () =>
   const selected = rooms?.find(room => room.id === params.get('room')) ?? rooms?.[0]
   const selectedId = selected?.id
   const availability = schedules?.find(schedule => schedule.roomId === selectedId)
+  const [bookingTarget, setBookingTarget] = useState<BookingTarget | null>(null)
+  const [confirmation, setConfirmation] = useState<{ booking: Booking; roomName: string } | null>(null)
+  const agendaHeading = useRef<HTMLHeadingElement>(null)
+  const confirmationHeading = useRef<HTMLHeadingElement>(null)
+  const notify = useToast()
+
+  useEffect(() => {
+    if (confirmation) confirmationHeading.current?.focus()
+  }, [confirmation])
+
+  function openBooking(startTime: string) {
+    if (selected) setBookingTarget({ roomId: selected.id, roomName: selected.name, date, startTime })
+  }
+
+  function confirmBooking(booking: Booking) {
+    setConfirmation({ booking, roomName: bookingTarget!.roomName })
+    setBookingTarget(null)
+    refresh()
+    notify({ tone: 'success', message: 'Booking confirmed.' })
+  }
 
   function selectDate(next: string) {
     setParams({ ...(selectedId ? { room: selectedId } : {}), date: next })
@@ -98,10 +124,25 @@ export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () =>
           ) : <p className="message" role="status">{roomError ? 'Unable to load meeting rooms.' : rooms ? 'No meeting rooms found.' : 'Loading meeting rooms…'}</p>}
         </fieldset>
 
+        {confirmation && (
+          <section className="booking-confirmation" aria-labelledby="confirmed-booking">
+            <CheckCircle aria-hidden="true" />
+            <div>
+              <h3 ref={confirmationHeading} id="confirmed-booking" tabIndex={-1}>Booking confirmed</h3>
+              {confirmation.booking.title && <p><strong>{confirmation.booking.title}</strong></p>}
+              <p>{confirmation.roomName} · {dateLabel(confirmation.booking.date)} · {confirmation.booking.startTime}–{confirmation.booking.endTime}</p>
+            </div>
+            <button className="quiet icon-button" type="button" aria-label="Dismiss booking confirmation" onClick={() => {
+              setConfirmation(null)
+              agendaHeading.current?.focus()
+            }}><X aria-hidden="true" /></button>
+          </section>
+        )}
+
         <section className="agenda" aria-labelledby="room-heading">
           <div className="agenda-head">
             <div>
-              <h2 id="room-heading">{selected?.name ?? 'Daily agenda'}</h2>
+              <h2 ref={agendaHeading} id="room-heading" tabIndex={-1}>{selected?.name ?? 'Daily agenda'}</h2>
               {availability && <p className="opening-hours">
                 {availability.openingHours ? `Office hours · ${availability.openingHours.startTime}–${availability.openingHours.endTime}` : 'Closed'}
               </p>}
@@ -123,12 +164,25 @@ export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () =>
               <button className="quiet" type="button" onClick={refresh}>Retry</button>
             </div>
           ) : availability ? (
-            <Schedule availability={availability} />
+            <Schedule availability={availability} onSelect={openBooking} />
           ) : (
             <p className="message" role="status">{rooms?.length === 0 ? 'No schedule to display.' : 'Loading availability…'}</p>
           )}
         </section>
       </div>
+      {bookingTarget && (
+        <BookingDialog
+          target={bookingTarget}
+          schedule={schedules?.find(schedule => schedule.roomId === bookingTarget.roomId && schedule.date === bookingTarget.date)}
+          loading={loading}
+          failed={failed}
+          onClose={() => setBookingTarget(null)}
+          onRefresh={refresh}
+          onConfirmed={confirmBooking}
+          onSessionExpired={onSessionExpired}
+          fallbackFocusRef={agendaHeading}
+        />
+      )}
     </main>
   )
 }

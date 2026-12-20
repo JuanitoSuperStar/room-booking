@@ -6,7 +6,7 @@
 
 ## Request
 
-Send a JSON body with `Content-Type: application/json`.
+Send a JSON body with `Content-Type: application/json` from the signed-in application. The browser sends its session cookie and exact `Origin` automatically. Requests with missing or foreign origins are rejected. Only the listed request fields are accepted.
 
 | Field | Required | Format |
 | --- | --- | --- |
@@ -52,6 +52,7 @@ Errors listed below return a machine-readable `code` and a human-readable `messa
 | --- | --- | --- |
 | `400 Bad Request` | `INVALID_BOOKING` | The body has invalid data or the selected interval falls outside the booking rules. |
 | `401 Unauthorized` | `AUTHENTICATION_REQUIRED` | There is no valid signed-in employee. |
+| `403 Forbidden` | `INVALID_ORIGIN` | The state-changing request does not come from the configured application origin. |
 | `404 Not Found` | `ROOM_NOT_FOUND` | The room identifier does not match a configured room. |
 | `409 Conflict` | `BOOKING_CONFLICT` | A confirmed booking overlaps the requested time in the same room. |
 
@@ -62,7 +63,7 @@ Errors listed below return a machine-readable `code` and a human-readable `messa
 }
 ```
 
-When the client receives `BOOKING_CONFLICT`, it keeps the form open and refreshes availability so the employee can choose another time.
+When the client receives `BOOKING_CONFLICT`, it keeps the form open and refreshes availability so the employee can choose another time. PostgreSQL enforces the existing half-open, active-booking exclusion constraint atomically, including concurrent requests. The API validates that the requested time is still in the future using the database clock before committing.
 
 ## Acceptance checks
 

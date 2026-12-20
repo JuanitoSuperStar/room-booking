@@ -1,0 +1,51 @@
+import { calendarDate, OPENING_HOURS } from '../rooms/availability'
+import { bookingError } from './booking-errors'
+
+export type CreateBooking = {
+  roomId: string
+  date: string
+  startTime: string
+  durationMinutes: 30 | 60 | 90
+  title: string | null
+}
+
+export type Booking = CreateBooking & { id: string; endTime: string }
+
+function minutes(time: string) {
+  const [hours, minutes] = time.split(':').map(Number)
+  return hours * 60 + minutes
+}
+
+function validText(value: unknown): value is string {
+  return typeof value === 'string' && !value.includes('\u0000') &&
+    Buffer.from(value, 'utf8').toString('utf8') === value
+}
+
+export function parseBooking(body: unknown): CreateBooking {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw bookingError('INVALID_BOOKING')
+  const input = body as Record<string, unknown>
+  const fields = ['roomId', 'date', 'startTime', 'durationMinutes', 'title']
+  if (Object.keys(input).some(key => !fields.includes(key))) throw bookingError('INVALID_BOOKING')
+
+  const { roomId, date, startTime, durationMinutes, title } = input
+  const day = calendarDate(date)
+  if (!validText(roomId) || roomId.trim().length === 0 || typeof date !== 'string' || !day ||
+    typeof startTime !== 'string' || startTime.length !== 5 || !/^(?:[01]\d|2[0-3]):(?:00|30)$/.test(startTime) ||
+    (durationMinutes !== 30 && durationMinutes !== 60 && durationMinutes !== 90) ||
+    (title !== undefined && !validText(title))) {
+    throw bookingError('INVALID_BOOKING')
+  }
+
+  const start = minutes(startTime)
+  if (day.getUTCDay() === 0 || day.getUTCDay() === 6 ||
+    start < minutes(OPENING_HOURS.startTime) || start + durationMinutes > minutes(OPENING_HOURS.endTime)) {
+    throw bookingError('INVALID_BOOKING')
+  }
+
+  return { roomId, date, startTime, durationMinutes, title: title === undefined ? null : title }
+}
+
+export function endTime(booking: CreateBooking) {
+  const end = minutes(booking.startTime) + booking.durationMinutes
+  return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`
+}

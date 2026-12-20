@@ -9,6 +9,7 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http:
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
 const { render, screen, fireEvent, within, waitFor, cleanup } = await import('@testing-library/react')
 const { RoomAvailability } = await import('../src/features/availability/RoomAvailability')
+const { ToastProvider } = await import('../src/shared/ui/Toast')
 const originalFetch = globalThis.fetch
 afterEach(() => { cleanup(); globalThis.fetch = originalFetch })
 after(() => dom.window.close())
@@ -54,7 +55,7 @@ test('Bolivia date stays on the previous day until midnight UTC-4', () => {
 test('displays ordered weekday slots, next available times and changes room and date', async () => {
   const requests: string[] = []
   mockApi({ requests })
-  render(<MemoryRouter><RoomAvailability onSessionExpired={() => assert.fail('Unexpected expired session')} /></MemoryRouter>)
+  render(<MemoryRouter><ToastProvider><RoomAvailability onSessionExpired={() => assert.fail('Unexpected expired session')} /></ToastProvider></MemoryRouter>)
   selectDate(weekday)
   await screen.findByText('19 available times')
   const morning = within(screen.getByRole('region', { name: 'Morning' }))
@@ -83,7 +84,7 @@ test('retries failures while retaining room and date, and handles expired sessio
   let failure: number | undefined = 503
   let expired = 0
   mockApi({ failure: () => failure })
-  render(<MemoryRouter><RoomAvailability onSessionExpired={() => { expired++ }} /></MemoryRouter>)
+  render(<MemoryRouter><ToastProvider><RoomAvailability onSessionExpired={() => { expired++ }} /></ToastProvider></MemoryRouter>)
   selectDate(weekday)
   await screen.findByRole('alert')
   fireEvent.click(screen.getByRole('radio', { name: /Tunari/ }))
