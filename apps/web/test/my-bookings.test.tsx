@@ -36,6 +36,7 @@ function mockApi(options: {
   entries?: () => UpcomingBooking[]
   session?: () => number
   employeeId?: () => string
+  sessionDelay?: () => Promise<void> | undefined
   listFailure?: () => number | undefined
   listDelay?: Promise<void>
   cancel?: (id: string) => Response | Promise<Response>
@@ -46,6 +47,7 @@ function mockApi(options: {
     const url = new URL(String(input), 'http://localhost:5173')
     if (url.pathname === '/api/health') return Response.json({ status: 'ok' })
     if (url.pathname === '/api/auth/me') {
+      await options.sessionDelay?.()
       const status = options.session?.() ?? 200
       return status === 200 ? Response.json({ employeeId: options.employeeId?.() ?? 'a1b2c3d4-9876-4321-8765-123456789abc' }) : new Response(null, { status })
     }
@@ -220,7 +222,8 @@ test('protected My bookings deep links survive login; expired cancellation hides
 
 test('visibility refresh preserves the same employee dialog and clears private details when the account changes', async () => {
   let employeeId = 'employee-one'
-  const state = mockApi({ employeeId: () => employeeId, entries: () => employeeId === 'employee-one' ? [first] : [second] })
+  let sessionDelay: Promise<void> | undefined
+  const state = mockApi({ employeeId: () => employeeId, sessionDelay: () => sessionDelay, entries: () => employeeId === 'employee-one' ? [first] : [second] })
   show(`/bookings?booking=${first.id}`)
   let dialog = await screen.findByRole('dialog', { name: 'Booking details' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel booking' }))
@@ -232,7 +235,12 @@ test('visibility refresh preserves the same employee dialog and clears private d
     dialog = await screen.findByRole('dialog', { name: 'Cancel this reservation?' })
     assert.ok(within(dialog).getByText('Planning meeting'))
     employeeId = 'employee-two'
+    let releaseSession!: () => void
+    sessionDelay = new Promise<void>(resolve => { releaseSession = resolve })
     fireEvent(document, new dom.window.Event('visibilitychange'))
+    await screen.findByText('Checking your session…')
+    assert.ok(!screen.queryByRole('dialog'))
+    releaseSession()
     await screen.findByText('Room reservation')
     await screen.findByText('This booking is no longer upcoming.')
     assert.ok(!screen.queryByRole('dialog'))
