@@ -19,7 +19,7 @@ Compose starts the application, PostgreSQL, and Keycloak and applies the applica
 
 ### Try sign-in and sign-out
 
-Open the web app using `localhost` and select **Continue with Keycloak**. Use either `employee-one` with `employee_one_dev` or `employee-two` with `employee_two_dev`, or use the passwords you configured in `.env`. After signing in, the [Dashboard](http://localhost:3000/dashboard) shows today's room availability in Bolivia time. Use the sidebar or the room cards to open [Availability](http://localhost:3000/availability), where you can select a room and date to explore available, occupied and past slots. The selected room and date remain in the URL, so you can refresh or share the link. Open **Employee account** to view your employee ID and select **Sign out**. You can also browse to [the protected profile endpoint](http://localhost:3000/api/auth/me). The profile endpoint should now return HTTP 401. Repeat with the second account to see a different employee ID.
+Open the web app using `localhost` and select **Continue with Keycloak**. Use either `employee-one` with `employee_one_dev` or `employee-two` with `employee_two_dev`, or use the passwords you configured in `.env`. After signing in, the [Dashboard](http://localhost:3000/dashboard) shows today's room availability in Bolivia time. Use the sidebar or the room cards to open [Availability](http://localhost:3000/availability), where you can select a room and date to explore available, occupied and past slots. The selected room and date remain in the URL, so you can refresh or share the link. Select an available slot, choose a duration of 30, 60 or 90 minutes and optionally enter a title in the booking dialog. Confirm to reserve the room, see the confirmed details and refresh the agenda. Open **Employee account** to view your employee ID and select **Sign out**. You can also browse to [the protected profile endpoint](http://localhost:3000/api/auth/me). The profile endpoint should now return HTTP 401. Repeat with the second account to see a different employee ID.
 
 ### Local Keycloak
 
@@ -96,11 +96,11 @@ The backend design is a modular monolith. The booking module uses ports and adap
 npm test
 ```
 
-The test command builds both workspaces, checks the served web page and workspace routes, health endpoint, Swagger UI and OpenAPI document, and runs the availability, navigation, session, dialog and toast UI tests. CI also builds and starts the Compose services.
+The test command builds both workspaces, checks the served web page and workspace routes, health endpoint, Swagger UI and OpenAPI document, and runs the availability, navigation, session, booking, dialog and toast UI tests. CI also builds and starts the Compose services.
 
 To check the migration and seed locally, set `DATABASE_URL` to a fresh test database with the migrations and seed applied, then run `npm run test:db`. CI performs these checks with PostgreSQL 17.
 
-With the Compose stack running and npm dependencies installed, run `node --env-file-if-exists=.env tests/keycloak-smoke.mjs` to check realm discovery, sign-in for both demo employees, and Keycloak database isolation. CI runs the check against a fresh volume and against an existing application volume with a booking. Run `npm run test:auth` against the running development stack to exercise the application's full authentication flow, including a temporary Keycloak account without the employee role, and the authenticated room availability endpoints.
+With the Compose stack running and npm dependencies installed, run `node --env-file-if-exists=.env tests/keycloak-smoke.mjs` to check realm discovery, sign-in for both demo employees, and Keycloak database isolation. CI runs the check against a fresh volume and against an existing application volume with a booking. Run `npm run test:auth` against the running development stack to exercise the application's full authentication flow, including a temporary Keycloak account without the employee role, and the authenticated room availability and booking endpoints, including concurrent reservations.
 
 ## Project documentation
 

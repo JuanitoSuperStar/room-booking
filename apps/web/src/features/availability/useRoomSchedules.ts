@@ -14,6 +14,28 @@ export function useRoomSchedules(date: string, onSessionExpired: () => void) {
   const [attempt, setAttempt] = useState(0)
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
 
+  // Recheck at the next slot boundary and when returning to the page.
+  useEffect(() => {
+    let timeout: number
+    const refreshTimes = () => setAttempt(value => value + 1)
+    function scheduleBoundary() {
+      const halfHour = 30 * 60 * 1000
+      timeout = window.setTimeout(() => {
+        refreshTimes()
+        scheduleBoundary()
+      }, halfHour - (Date.now() % halfHour) + 50)
+    }
+    function onVisible() {
+      if (document.visibilityState === 'visible') refreshTimes()
+    }
+    scheduleBoundary()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearTimeout(timeout)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
+
   useEffect(() => {
     if (rooms !== null) return
     const controller = new AbortController()
