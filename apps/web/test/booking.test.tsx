@@ -11,6 +11,7 @@ Object.assign(globalThis, { window: dom.window, document: dom.window.document, H
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
 const { render, screen, within, fireEvent, waitFor, cleanup } = await import('@testing-library/react')
+const { App } = await import('../src/app/App')
 const { RoomAvailability } = await import('../src/features/availability/RoomAvailability')
 const { ToastProvider } = await import('../src/shared/ui/Toast')
 const originalFetch = globalThis.fetch
@@ -48,6 +49,8 @@ function mockApi(post: (input: BookingRequest) => Response | Promise<Response> =
   availabilityReads = 0
   globalThis.fetch = async (input, options) => {
     const url = new URL(String(input), 'http://localhost:5173')
+    if (url.pathname === '/api/health') return Response.json({ status: 'ok' })
+    if (url.pathname === '/api/auth/me') return Response.json({ employeeId: 'employee-one' })
     if (url.pathname === '/api/rooms') return Response.json(rooms)
     if (url.pathname === '/api/bookings') {
       assert.equal(options?.method, 'POST')
@@ -167,9 +170,9 @@ test('a failed network request leaves the form intact while checking availabilit
   assert.equal(availabilityReads, 2)
 })
 
-test('returning to the agenda refreshes selectable slots', async () => {
+test('returning to the agenda revalidates the session and refreshes selectable slots', async () => {
   mockApi()
-  showAgenda()
+  render(<MemoryRouter initialEntries={[`/availability?room=${roomId}&date=${date}`]}><App /></MemoryRouter>)
   await screen.findByRole('button', { name: '11:00 Available' })
   booked.add('11:00')
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })

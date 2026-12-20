@@ -1,4 +1,4 @@
-import { CalendarDays, Clock3, LayoutDashboard, Mountain, UserRound } from 'lucide-react'
+import { CalendarCheck, CalendarDays, Clock3, LayoutDashboard, Mountain, UserRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Dialog } from '../shared/ui/Dialog'
@@ -15,6 +15,7 @@ export type ApiStatus = keyof typeof statusText
 const destinations = [
   { path: '/dashboard', label: 'Dashboard', Icon: LayoutDashboard },
   { path: '/availability', label: 'Availability', Icon: CalendarDays },
+  { path: '/bookings', label: 'My bookings', Icon: CalendarCheck },
 ]
 
 export function Brand() {

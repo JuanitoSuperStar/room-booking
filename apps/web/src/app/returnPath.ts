@@ -4,7 +4,7 @@ function safePath(value: string | null) {
   if (value) {
     try {
       const url = new URL(value, window.location.origin)
-      if (url.origin === window.location.origin && ['/dashboard', '/availability'].includes(url.pathname)) {
+      if (url.origin === window.location.origin && ['/dashboard', '/availability', '/bookings'].includes(url.pathname)) {
         return url.pathname + url.search
       }
     } catch {

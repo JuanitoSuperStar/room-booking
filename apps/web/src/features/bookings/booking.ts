@@ -14,6 +14,8 @@ export type BookingRequest = {
 
 export type Booking = Omit<BookingRequest, 'title'> & { id: string; endTime: string; title: string | null }
 
+export type UpcomingBooking = Booking & { roomName: string }
+
 export type BookingTarget = {
   roomId: string
   roomName: string
@@ -48,13 +50,36 @@ export async function createBooking(booking: BookingRequest, signal: AbortSignal
     signal,
     cache: 'no-store',
   })
-  if (response.status === 401) throw new SessionExpired()
   if (response.status === 201) return response.json()
+  return bookingFailure(response, 'Unable to confirm the booking.')
+}
 
+export async function cancelBooking(bookingId: string, signal: AbortSignal): Promise<void> {
+  const response = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
+    method: 'DELETE',
+    signal,
+    cache: 'no-store',
+  })
+  if (response.status === 204) return
+  return bookingFailure(response, 'Unable to cancel the booking.')
+}
+
+async function bookingFailure(response: Response, fallback: string): Promise<never> {
+  if (response.status === 401) throw new SessionExpired()
   const error = await response.json().catch(() => null)
   if (response.status >= 400 && response.status < 500 &&
       typeof error?.code === 'string' && typeof error?.message === 'string') {
     throw new BookingRequestError(response.status, error.code, error.message)
   }
-  throw new Error('Unable to confirm the booking.')
+  throw new Error(fallback)
+}
+
+export function bookingTitle(booking: UpcomingBooking) {
+  return booking.title || 'Room reservation'
+}
+
+export function bookingDateLabel(date: string) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+  }).format(new Date(date + 'T00:00:00Z'))
 }
