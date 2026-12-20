@@ -1,7 +1,7 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common'
 import { Pool } from 'pg'
 import { OFFICE_TIME_ZONE } from '../rooms/availability'
-import { type Booking, type CreateBooking, endTime } from './booking'
+import { type Booking, type CreateBooking, type UpcomingBooking, endTime } from './booking'
 import { bookingError } from './booking-errors'
 
 type InsertResult = { roomExists: boolean; future: boolean; id: string | null }
@@ -80,6 +80,30 @@ export class BookingsRepository implements OnApplicationShutdown {
     } finally {
       client.release(discard)
     }
+  }
+
+  async listUpcoming(employeeId: string): Promise<UpcomingBooking[]> {
+    const { rows } = await this.pool.query<UpcomingBooking>(`
+      SELECT id, room_id AS "roomId", room_name AS "roomName",
+             to_char(starts_at AT TIME ZONE $2::text, 'YYYY-MM-DD') AS date,
+             to_char(starts_at AT TIME ZONE $2::text, 'HH24:MI') AS "startTime",
+             to_char(ends_at AT TIME ZONE $2::text, 'HH24:MI') AS "endTime",
+             (extract(epoch FROM ends_at - starts_at) / 60)::integer AS "durationMinutes",
+             title
+      FROM public.employee_upcoming_bookings($1::uuid)
+      ORDER BY starts_at, id
+    `, [employeeId, OFFICE_TIME_ZONE])
+    return rows
+  }
+
+  async cancel(employeeId: string, bookingId: string): Promise<void> {
+    const { rows: [{ outcome }] } = await this.pool.query<{ outcome: string }>(
+      'SELECT public.cancel_employee_booking($1::uuid, $2::uuid) AS outcome',
+      [employeeId, bookingId],
+    )
+    if (outcome === 'not_found') throw bookingError('BOOKING_NOT_FOUND')
+    if (outcome === 'started') throw bookingError('BOOKING_STARTED')
+    if (outcome !== 'canceled') throw new Error('Unexpected cancellation outcome.')
   }
 
   async onApplicationShutdown() {

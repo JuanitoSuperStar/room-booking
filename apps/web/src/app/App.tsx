@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { RoomAvailability } from '../features/availability/RoomAvailability'
 import { Dashboard } from '../features/dashboard/Dashboard'
+import { MyBookings } from '../features/bookings/MyBookings'
+import { ScheduleRefreshContext } from '../shared/useScheduleRefresh'
 import { ToastProvider } from '../shared/ui/Toast'
 import { Brand, WorkspaceFooter, WorkspaceShell, type ApiStatus } from './WorkspaceShell'
 import { clearReturnPath, readReturnPath, rememberReturnPath } from './returnPath'
@@ -22,8 +24,16 @@ export function App() {
   const [session, setSession] = useState<Session>({ status: 'loading' })
   const [expired, setExpired] = useState(false)
   const [sessionAttempt, setSessionAttempt] = useState(0)
+  const [scheduleRevision, setScheduleRevision] = useState(0)
+  const [checkingSession, setCheckingSession] = useState(false)
+  const previousFocus = useRef<HTMLElement | null>(null)
+  const employee = useRef<string | null>(null)
+  const sessionRequest = useRef<AbortController | null>(null)
 
   const onSessionExpired = useCallback(() => {
+    sessionRequest.current?.abort()
+    employee.current = null
+    setCheckingSession(false)
     setExpired(true)
     setSession({ status: 'signed-out' })
   }, [])
@@ -41,25 +51,58 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    fetch('/api/auth/me', { signal, cache: 'no-store' }).then(async response => {
-      if (signal.aborted) return
-      if (!response.ok) {
-        setSession({ status: response.status === 401 ? 'signed-out' : 'unavailable' })
-        return
-      }
-      const { employeeId } = await response.json()
-      if (typeof employeeId !== 'string' || !employeeId) throw new Error('Missing employee identity')
-      if (!signal.aborted) {
+    async function checkSession() {
+      sessionRequest.current?.abort()
+      const controller = new AbortController()
+      sessionRequest.current = controller
+      const { signal } = controller
+      setCheckingSession(true)
+      try {
+        const response = await fetch('/api/auth/me', { signal, cache: 'no-store' })
+        if (signal.aborted) return
+        if (!response.ok) {
+          if (response.status === 401 && employee.current) setExpired(true)
+          employee.current = null
+          setSession({ status: response.status === 401 ? 'signed-out' : 'unavailable' })
+          return
+        }
+        const { employeeId } = await response.json()
+        if (typeof employeeId !== 'string' || !employeeId) throw new Error('Missing employee identity')
+        if (signal.aborted) return
+        if (employee.current === employeeId) {
+          setScheduleRevision(value => value + 1)
+        }
+        employee.current = employeeId
         setExpired(false)
         setSession({ status: 'signed-in', employeeId })
+      } catch {
+        if (!signal.aborted) {
+          employee.current = null
+          setSession({ status: 'unavailable' })
+        }
+      } finally {
+        if (!signal.aborted) setCheckingSession(false)
       }
-    }).catch(() => {
-      if (!signal.aborted) setSession({ status: 'unavailable' })
-    })
-    return () => controller.abort()
+    }
+    function onVisible() {
+      if (document.visibilityState === 'visible') {
+        if (document.activeElement instanceof HTMLElement) previousFocus.current = document.activeElement
+        void checkSession()
+      }
+    }
+    void checkSession()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      sessionRequest.current?.abort()
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [sessionAttempt])
+
+  useEffect(() => {
+    if (checkingSession) return
+    if (previousFocus.current?.isConnected) previousFocus.current.focus()
+    previousFocus.current = null
+  }, [checkingSession])
 
   const retrySession = useCallback(() => {
     setSession({ status: 'loading' })
@@ -77,16 +120,24 @@ export function App() {
   return (
     <div className="workspace">
       {session.status === 'signed-in' ? (
-        <ToastProvider>
-          <WorkspaceShell employeeId={session.employeeId} status={status}>
-            <Routes>
-              <Route path="/" element={<HomeRedirect />} />
-              <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
-              <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} />} />
-              <Route path="*" element={<Navigate to="/dashboard" replace />} />
-            </Routes>
-          </WorkspaceShell>
-        </ToastProvider>
+        <>
+          {checkingSession && <p className="message" role="status">Checking your session…</p>}
+          <div hidden={checkingSession} inert={checkingSession}>
+            <ScheduleRefreshContext.Provider value={scheduleRevision}>
+              <ToastProvider key={session.employeeId}>
+                <WorkspaceShell employeeId={session.employeeId} status={status}>
+                  <Routes>
+                    <Route path="/" element={<HomeRedirect />} />
+                    <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
+                    <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} />} />
+                    <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} />} />
+                    <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                  </Routes>
+                </WorkspaceShell>
+              </ToastProvider>
+            </ScheduleRefreshContext.Provider>
+          </div>
+        </>
       ) : (
         <>
           <header className="topbar"><Brand /></header>

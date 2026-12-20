@@ -10,6 +10,14 @@ export type CreateBooking = {
 }
 
 export type Booking = CreateBooking & { id: string; endTime: string }
+export type UpcomingBooking = Booking & { roomName: string }
+
+export function parseBookingId(value: string) {
+  if (value.length !== 36 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
+    throw bookingError('INVALID_BOOKING')
+  }
+  return value
+}
 
 function minutes(time: string) {
   const [hours, minutes] = time.split(':').map(Number)

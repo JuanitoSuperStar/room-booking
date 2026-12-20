@@ -28,3 +28,5 @@ GRANT SELECT (id, name) ON rooms TO room_booking_app;
 GRANT SELECT (room_id, starts_at, ends_at, canceled_at) ON bookings TO room_booking_app;
 GRANT INSERT (room_id, employee_id, starts_at, ends_at, title) ON bookings TO room_booking_app;
 GRANT SELECT (id) ON bookings TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.employee_upcoming_bookings(uuid) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.cancel_employee_booking(uuid, uuid) TO room_booking_app;

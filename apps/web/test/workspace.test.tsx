@@ -63,6 +63,7 @@ function mockApi(options: ApiOptions = {}) {
       const status = options.session?.() ?? 200
       return status === 200 ? Response.json({ employeeId }) : new Response(null, { status })
     }
+    if (url.pathname === '/api/bookings') return Response.json([])
     if (url.pathname === '/api/rooms') {
       await options.delay
       return Response.json(options.rooms?.() ?? rooms)

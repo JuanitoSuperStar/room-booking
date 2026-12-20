@@ -19,7 +19,7 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.equal(home.status, 200)
     const homeHtml = await home.text()
     assert.match(homeHtml, /<title>Room Booking<\/title>/)
-    for (const path of ['/dashboard', '/availability?room=room-andes&date=2030-01-07']) {
+    for (const path of ['/dashboard', '/availability?room=room-andes&date=2030-01-07', '/bookings?booking=1f67f1fc-77ea-414f-abad-31c0820cfddb']) {
       const page = await fetch(base + path)
       assert.equal(page.status, 200)
       assert.equal(await page.text(), homeHtml)
@@ -138,6 +138,30 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     })
     assert.equal(malformedBooking.status, 401)
     assert.deepEqual(await malformedBooking.json(), booking.responses['401'].content['application/json'].example)
+
+    const listBookings = contract.paths['/api/bookings'].get
+    const cancelBooking = contract.paths['/api/bookings/{bookingId}'].delete
+    assert.deepEqual(Object.keys(listBookings.responses), ['200', '400', '401'])
+    assert.deepEqual(Object.keys(cancelBooking.responses), ['204', '400', '401', '403', '404', '409'])
+    assert.equal(cancelBooking.responses['204'].content, undefined)
+    assert.equal(cancelBooking.requestBody, undefined)
+    assert.ok(cancelBooking.parameters.some(p => p.name === 'bookingId' && p.in === 'path' && p.required))
+    assert.ok(cancelBooking.parameters.some(p => p.name === 'Origin' && p.in === 'header' && p.required))
+    assert.deepEqual(listBookings.responses['200'].content['application/json'].examples.empty.value, [])
+    assert.ok(listBookings.responses['200'].content['application/json'].examples.upcoming.value[0].roomName)
+    assert.equal(cancelBooking.responses['404'].content['application/json'].example.code, 'BOOKING_NOT_FOUND')
+    assert.equal(cancelBooking.responses['409'].content['application/json'].example.code, 'BOOKING_STARTED')
+    for (const [path, method, operation] of [
+      ['/api/bookings', 'GET', listBookings],
+      ['/api/bookings/1f67f1fc-77ea-414f-abad-31c0820cfddb', 'DELETE', cancelBooking],
+    ]) {
+      assert.deepEqual(operation.security, [{ roomBookingSession: [] }])
+      assert.match(operation.description, /fetch\(/)
+      const response = await fetch(base + path, { method })
+      assert.equal(response.status, 401)
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      assert.deepEqual(await response.json(), operation.responses['401'].content['application/json'].example)
+    }
 
     const foreignLogin = await fetch(base + '/api/auth/login', {
       method: 'POST', headers: { Origin: 'http://other.example.test' },

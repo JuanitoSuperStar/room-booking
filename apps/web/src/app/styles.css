@@ -480,3 +480,41 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; padding: clamp(10px
 .workspace .booking-confirmation h3 { font-size: 15px; }
 .workspace .booking-confirmation p { font-size: 12px; }
 .workspace .booking-confirmation .icon-button { background: transparent; border-color: transparent; color: inherit; }
+
+.workspace .booking-panel { background: var(--paper); border: 1px solid var(--line); border-radius: 11px; padding: clamp(12px, 2.4cqw, 20px); min-width: 0; }
+.workspace .dashboard-next { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.workspace .dashboard-next > div { min-width: 0; overflow-wrap: anywhere; }
+.workspace .dashboard-next h2 { font-size: 29px; margin: 7px 0; }
+.workspace .booking-list { display: grid; list-style: none; margin: 0; padding: 0; }
+.workspace .booking-list-item { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.workspace .booking-list-item:last-child { border-bottom: 0; padding-bottom: 0; }
+.workspace .booking-date-stamp { display: grid; place-items: center; gap: 2px; border-radius: 8px; padding: 8px; background: var(--active); font-size: 11px; line-height: 1.05; text-transform: uppercase; }
+.workspace .booking-date-stamp strong { font: 400 29px/1 var(--display); }
+.workspace .booking-date-stamp small { font-size: 10px; color: var(--muted); }
+.workspace .booking-list-text { min-width: 0; overflow-wrap: anywhere; }
+.workspace .booking-list-text > strong { font-size: 15px; }
+.workspace .booking-list-text p { color: var(--muted); margin-top: 3px; font-size: 12px; }
+.workspace .booking-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; }
+.workspace .booking-filters > div { display: grid; gap: 4px; min-width: 0; }
+.workspace .booking-filters label { font-size: 12px; font-weight: 600; }
+.workspace .booking-filters :is(select, input) { min-height: 44px; min-width: 0; max-width: 100%; padding: 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; }
+.workspace .booking-filters :is(select, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.workspace .bookings-empty { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 30px 12px; color: var(--muted); }
+.workspace .bookings-empty > svg { width: 26px; height: 26px; color: var(--accent); }
+.workspace .bookings-empty h3 { color: var(--ink); font-size: 16px; }
+.workspace .booking-details-summary { overflow-wrap: anywhere; }
+.workspace .booking-details-summary h3 { font-size: 16px; margin: 0 0 7px; }
+.workspace .booking-details-summary p { color: var(--muted); margin-top: 4px; }
+.workspace .destructive { background: var(--busy); color: var(--busy-ink); border: 1px solid var(--busy-ink); border-radius: 8px; padding: 0 13px; min-height: 44px; font-weight: 620; }
+.workspace .destructive:not(:disabled):hover { border-color: var(--ink); }
+.workspace .released-link { display: inline-flex; align-items: center; gap: 5px; color: inherit; font-size: 12px; margin-top: 6px; }
+.workspace .released-link svg { width: 14px; height: 14px; }
+@container (max-width: 700px) {
+  .workspace-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 460px) {
+  .workspace-nav a { gap: 4px; padding-inline: 3px; font-size: 11px; }
+  .workspace .booking-list-item { grid-template-columns: 48px minmax(0, 1fr); gap: 9px; }
+  .workspace .booking-list-item > .action-link { grid-column: 2; justify-self: start; }
+  .workspace .booking-date-stamp { padding-inline: 4px; }
+}

@@ -7,6 +7,8 @@ import type { Express, Request, Response, NextFunction } from 'express'
 import { AppModule } from './app.module'
 import { AuthStore } from './auth/auth-store'
 import type { AuthConfig } from './auth/auth-config'
+import { bookingAccessError } from './bookings/booking-guard'
+import { bookingError } from './bookings/booking-errors'
 import { configureOpenApi } from './openapi'
 
 export async function createApp(quiet = false, authConfig?: AuthConfig) {
@@ -17,13 +19,29 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
   if (authConfig) {
     if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY)
     app.use(app.get(AuthStore).middleware())
+    const server: Express = app.getHttpAdapter().getInstance()
+    // Express decodes path parameters before Nest guards run.
+    server.use('/api/bookings', (req: Request, res: Response, next: NextFunction) => {
+      if (req.method === 'DELETE' && /^\/[^/]+\/?$/.test(req.path)) {
+        try {
+          decodeURIComponent(req.path)
+        } catch {
+          const error = bookingError(bookingAccessError(req, authConfig.origin) ?? 'INVALID_BOOKING')
+          res.setHeader('Cache-Control', 'no-store')
+          res.status(error.getStatus()).json(error.getResponse())
+          return
+        }
+      }
+      next()
+    })
     // Keep booking parser failures in the same coded error contract as field validation.
     app.useBodyParser('json')
     app.useBodyParser('urlencoded', { extended: true })
-    const server: Express = app.getHttpAdapter().getInstance()
     server.use('/api/bookings', (error: unknown, req: Request, _res: Response, next: NextFunction) => {
       const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
-      if (req.method === 'POST' && req.path === '/' && typeof status === 'number' && status >= 400 && status < 500) {
+      const collection = ['GET', 'HEAD', 'POST'].includes(req.method) && req.path === '/'
+      const cancellation = req.method === 'DELETE' && /^\/[^/]+\/?$/.test(req.path)
+      if ((collection || cancellation) && typeof status === 'number' && status >= 400 && status < 500) {
         req.body = undefined
         next()
       } else {
@@ -38,7 +56,7 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
   if (existsSync(webIndex)) {
     app.useStaticAssets(webRoot)
     const server: Express = app.getHttpAdapter().getInstance()
-    server.get(['/dashboard', '/availability'], (_req, res) => res.sendFile(webIndex))
+    server.get(['/dashboard', '/availability', '/bookings'], (_req, res) => res.sendFile(webIndex))
   }
 
   return app

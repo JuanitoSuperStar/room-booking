@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { useScheduleRefresh } from '../../shared/useScheduleRefresh'
 import { getJson, SessionExpired, type Availability, type Room } from './availability'
 
 type Snapshot = {
@@ -14,27 +15,8 @@ export function useRoomSchedules(date: string, onSessionExpired: () => void) {
   const [attempt, setAttempt] = useState(0)
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
 
-  // Recheck at the next slot boundary and when returning to the page.
-  useEffect(() => {
-    let timeout: number
-    const refreshTimes = () => setAttempt(value => value + 1)
-    function scheduleBoundary() {
-      const halfHour = 30 * 60 * 1000
-      timeout = window.setTimeout(() => {
-        refreshTimes()
-        scheduleBoundary()
-      }, halfHour - (Date.now() % halfHour) + 50)
-    }
-    function onVisible() {
-      if (document.visibilityState === 'visible') refreshTimes()
-    }
-    scheduleBoundary()
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      window.clearTimeout(timeout)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [])
+  const refreshTimes = useCallback(() => setAttempt(value => value + 1), [])
+  useScheduleRefresh(refreshTimes)
 
   useEffect(() => {
     if (rooms !== null) return

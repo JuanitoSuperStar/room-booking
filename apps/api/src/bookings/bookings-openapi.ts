@@ -1,7 +1,7 @@
 import { applyDecorators } from '@nestjs/common'
 import {
   ApiBadRequestResponse, ApiBody, ApiConflictResponse, ApiCreatedResponse, ApiForbiddenResponse,
-  ApiHeader, ApiNotFoundResponse, ApiOperation, ApiUnauthorizedResponse,
+  ApiHeader, ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
 import { bookingErrorExample, type BookingErrorCode } from './booking-errors'
 
@@ -93,5 +93,79 @@ export function ApiCreateBooking() {
     ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'The request origin is missing or different from the application origin.')),
     ApiNotFoundResponse(responseError('ROOM_NOT_FOUND', 'The selected room does not exist.')),
     ApiConflictResponse(responseError('BOOKING_CONFLICT', 'The requested booking overlaps an active booking in the same room.')),
+  )
+}
+
+const upcomingExample = {
+  id: '1f67f1fc-77ea-414f-abad-31c0820cfddb',
+  ...requestExample,
+  roomName: 'Andes',
+  endTime: '11:00',
+}
+
+export function ApiListBookings() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'List the signed-in employee’s upcoming bookings',
+      description: [
+        'Returns active bookings that have not started, ordered by start time and ID. Date and time are in Bolivia.',
+        '',
+        '```js',
+        "const response = await fetch('/api/bookings')",
+        'console.log(response.status, await response.json())',
+        '```',
+      ].join('\n'),
+    }),
+    ApiOkResponse({
+      description: 'The employee’s own upcoming bookings.',
+      content: {
+        'application/json': {
+          schema: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['id', 'roomId', 'roomName', 'date', 'startTime', 'endTime', 'durationMinutes', 'title'],
+              properties: {
+                ...requestProperties,
+                id: { type: 'string', format: 'uuid' },
+                roomName: { type: 'string' },
+                endTime: requestProperties.startTime,
+                title: { type: 'string', nullable: true },
+              },
+            },
+          },
+          examples: {
+            upcoming: { summary: 'Upcoming reservations', value: [upcomingExample] },
+            empty: { summary: 'No upcoming reservations', value: [] },
+          },
+        },
+      },
+    }),
+    ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Unexpected query parameters or request body.')),
+    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing or expired.')),
+  )
+}
+
+export function ApiCancelBooking() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'Cancel one of the signed-in employee’s bookings',
+      description: [
+        'Soft-cancels an owned booking before its start time and releases the reserved interval. Repeating cancellation for an owned canceled booking returns 204.',
+        '',
+        '```js',
+        "const response = await fetch('/api/bookings/1f67f1fc-77ea-414f-abad-31c0820cfddb', { method: 'DELETE' })",
+        'console.log(response.status)',
+        '```',
+      ].join('\n'),
+    }),
+    ApiParam({ name: 'bookingId', schema: { type: 'string', format: 'uuid' }, example: upcomingExample.id }),
+    ApiHeader({ name: 'Origin', required: true, description: 'The exact application origin, provided by the browser.', example: 'http://localhost:3000' }),
+    ApiNoContentResponse({ description: 'The booking was canceled or was already canceled by its owner.' }),
+    ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid booking identifier, unexpected body or query parameters.')),
+    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing or expired.')),
+    ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'The request origin is missing or different from the application origin.')),
+    ApiNotFoundResponse(responseError('BOOKING_NOT_FOUND', 'No booking with this identifier belongs to the signed-in employee.')),
+    ApiConflictResponse(responseError('BOOKING_STARTED', 'The active booking has reached its start time.')),
   )
 }
