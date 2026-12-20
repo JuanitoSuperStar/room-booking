@@ -56,7 +56,7 @@ function Schedule({ availability, onSelect }: { availability: Availability; onSe
   )
 }
 
-export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () => void }) {
+export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSessionExpired: () => void; onBookingChanged?: () => void }) {
   const [params, setParams] = useSearchParams()
   const requestedDate = params.get('date') ?? ''
   const date = isCalendarDate(requestedDate) ? requestedDate : officeDate()
@@ -83,6 +83,7 @@ export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () =>
     setBookingTarget(null)
     refresh()
     notify({ tone: 'success', message: 'Booking confirmed.' })
+    onBookingChanged?.()
   }
 
   function selectDate(next: string) {
@@ -177,7 +178,7 @@ export function RoomAvailability({ onSessionExpired }: { onSessionExpired: () =>
           loading={loading}
           failed={failed}
           onClose={() => setBookingTarget(null)}
-          onRefresh={refresh}
+          onRefresh={() => { refresh(); onBookingChanged?.() }}
           onConfirmed={confirmBooking}
           onSessionExpired={onSessionExpired}
           fallbackFocusRef={agendaHeading}

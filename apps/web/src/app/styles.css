@@ -509,12 +509,67 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; padding: clamp(10px
 .workspace .destructive:not(:disabled):hover { border-color: var(--ink); }
 .workspace .released-link { display: inline-flex; align-items: center; gap: 5px; color: inherit; font-size: 12px; margin-top: 6px; }
 .workspace .released-link svg { width: 14px; height: 14px; }
-@container (max-width: 700px) {
-  .workspace-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
 @container (max-width: 460px) {
   .workspace-nav a { gap: 4px; padding-inline: 3px; font-size: 11px; }
   .workspace .booking-list-item { grid-template-columns: 48px minmax(0, 1fr); gap: 9px; }
   .workspace .booking-list-item > .action-link { grid-column: 2; justify-self: start; }
   .workspace .booking-date-stamp { padding-inline: 4px; }
+}
+
+/* Personal notification inbox */
+.workspace .notification-bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 44px;
+  text-decoration: none;
+}
+.workspace .notification-bell svg { width: 19px; height: 19px; flex: none; }
+.workspace .notification-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 19px;
+  min-height: 19px;
+  padding: 2px 5px;
+  margin-left: auto;
+  border-radius: 12px;
+  background: light-dark(#eddca8, #685229);
+  color: light-dark(#59400f, #fff0bf);
+  font: 700 11px/1 var(--sans);
+}
+.workspace .notification-bell .notification-count { margin-left: 0; }
+.workspace .notification-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.workspace .notification-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.workspace .notification-row[data-unread="true"] { background: var(--active); border-color: var(--accent); }
+.workspace .notification-icon {
+  display: grid;
+  place-items: center;
+  height: 38px;
+  border-radius: 9px;
+  color: var(--free-ink);
+  background: var(--free);
+}
+.workspace .notification-icon[data-type="BOOKING_CANCELED"] { color: var(--busy-ink); background: var(--busy); }
+.workspace .notification-icon svg { width: 20px; height: 20px; }
+.workspace .notification-copy { min-width: 0; overflow-wrap: anywhere; }
+.workspace .notification-copy h3 { font-size: 15px; }
+.workspace .notification-copy > p { margin-top: 3px; color: var(--muted); font-size: 13px; }
+.workspace .notification-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 5px; color: var(--muted); font-size: 11px; }
+.workspace .notification-state { font-weight: 600; }
+.workspace .notification-row[data-unread="true"] .notification-state { color: var(--ink); }
+.workspace .notification-refresh { flex: none; }
+@container (max-width: 460px) {
+  .workspace .notification-row { grid-template-columns: 34px minmax(0, 1fr); gap: 8px; padding: 10px; }
+  .workspace .notification-row > button { grid-column: 2; justify-self: start; }
+  .workspace .notification-icon { height: 34px; }
+  .workspace-nav .notification-count { margin-left: 0; }
 }

@@ -18,7 +18,7 @@ export function useScheduleRefresh(refresh: () => void) {
     function scheduleBoundary() {
       const halfHour = 30 * 60 * 1000
       timeout = window.setTimeout(() => {
-        if (document.visibilityState === 'visible') refresh()
+        if (document.visibilityState === 'visible' && document.hasFocus()) refresh()
         scheduleBoundary()
       }, halfHour - (Date.now() % halfHour) + 50)
     }

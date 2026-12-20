@@ -3,6 +3,8 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { RoomAvailability } from '../features/availability/RoomAvailability'
 import { Dashboard } from '../features/dashboard/Dashboard'
 import { MyBookings } from '../features/bookings/MyBookings'
+import { Notifications } from '../features/notifications/Notifications'
+import { NotificationsProvider, useNotifications } from '../features/notifications/NotificationsProvider'
 import { ScheduleRefreshContext } from '../shared/useScheduleRefresh'
 import { ToastProvider } from '../shared/ui/Toast'
 import { Brand, WorkspaceFooter, WorkspaceShell, type ApiStatus } from './WorkspaceShell'
@@ -16,6 +18,26 @@ function HomeRedirect() {
   const [destination] = useState(readReturnPath)
   useEffect(clearReturnPath, [])
   return <Navigate to={destination} replace />
+}
+
+function ProtectedWorkspace({ employeeId, status, onSessionExpired }: {
+  employeeId: string
+  status: ApiStatus
+  onSessionExpired: () => void
+}) {
+  const { refresh } = useNotifications()
+  return (
+    <WorkspaceShell employeeId={employeeId} status={status}>
+      <Routes>
+        <Route path="/" element={<HomeRedirect />} />
+        <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
+        <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
+        <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
+        <Route path="/notifications" element={<Notifications />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      </Routes>
+    </WorkspaceShell>
+  )
 }
 
 export function App() {
@@ -32,6 +54,7 @@ export function App() {
 
   const onSessionExpired = useCallback(() => {
     sessionRequest.current?.abort()
+    sessionRequest.current = null
     employee.current = null
     setCheckingSession(false)
     setExpired(true)
@@ -81,20 +104,24 @@ export function App() {
           setSession({ status: 'unavailable' })
         }
       } finally {
+        if (sessionRequest.current === controller) sessionRequest.current = null
         if (!signal.aborted) setCheckingSession(false)
       }
     }
-    function onVisible() {
-      if (document.visibilityState === 'visible') {
+    function onForeground() {
+      if (document.visibilityState === 'visible' && !sessionRequest.current) {
         if (document.activeElement instanceof HTMLElement) previousFocus.current = document.activeElement
         void checkSession()
       }
     }
     void checkSession()
-    document.addEventListener('visibilitychange', onVisible)
+    document.addEventListener('visibilitychange', onForeground)
+    window.addEventListener('focus', onForeground)
     return () => {
       sessionRequest.current?.abort()
-      document.removeEventListener('visibilitychange', onVisible)
+      sessionRequest.current = null
+      document.removeEventListener('visibilitychange', onForeground)
+      window.removeEventListener('focus', onForeground)
     }
   }, [sessionAttempt])
 
@@ -125,15 +152,9 @@ export function App() {
           <div hidden={checkingSession} inert={checkingSession}>
             <ScheduleRefreshContext.Provider value={scheduleRevision}>
               <ToastProvider key={session.employeeId}>
-                <WorkspaceShell employeeId={session.employeeId} status={status}>
-                  <Routes>
-                    <Route path="/" element={<HomeRedirect />} />
-                    <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
-                    <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} />} />
-                    <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} />} />
-                    <Route path="*" element={<Navigate to="/dashboard" replace />} />
-                  </Routes>
-                </WorkspaceShell>
+                <NotificationsProvider onSessionExpired={onSessionExpired}>
+                  <ProtectedWorkspace employeeId={session.employeeId} status={status} onSessionExpired={onSessionExpired} />
+                </NotificationsProvider>
               </ToastProvider>
             </ScheduleRefreshContext.Provider>
           </div>
