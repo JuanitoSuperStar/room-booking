@@ -174,8 +174,43 @@ test('cancellation checks the clock after obtaining the owner’s row lock', asy
     await locker.query('COMMIT')
     assert.deepEqual((await waiting).rows, [{ outcome: 'started' }])
     assert.equal((await pool.query('SELECT canceled_at FROM bookings WHERE id = $1', [id])).rows[0].canceled_at, null)
+    assert.deepEqual((await pool.query('SELECT event_type FROM notifications WHERE booking_id = $1', [id])).rows, [{ event_type: 'BOOKING_CONFIRMED' }])
     assert.deepEqual((await pool.query('SELECT public.cancel_employee_booking($1,$2) AS outcome', [otherEmployeeId, id])).rows, [{ outcome: 'not_found' }])
   } finally {
     await Promise.all([locker.end(), canceller.end()])
+  }
+})
+
+test('notification events are transactional, unique and removed with their booking', async t => {
+  const { employeeId, otherEmployeeId, roomId } = await createBookingFixtures(t)
+  const events = id => pool.query('SELECT event_type, read_at FROM notifications WHERE booking_id = $1 ORDER BY event_type', [id])
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows: [rolledBack] } = await insertBooking(client, roomId, employeeId, '09:00', '09:30')
+    assert.equal((await client.query('SELECT count(*)::int AS count FROM notifications WHERE booking_id = $1', [rolledBack.id])).rows[0].count, 1)
+    await client.query('ROLLBACK')
+    assert.equal((await events(rolledBack.id)).rowCount, 0)
+
+    const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '10:00', '10:30')
+    const { rows: [other] } = await insertBooking(pool, roomId, otherEmployeeId, '11:00', '11:30')
+    assert.deepEqual((await events(booking.id)).rows, [{ event_type: 'BOOKING_CONFIRMED', read_at: null }])
+    await client.query('BEGIN')
+    await client.query('SELECT public.cancel_employee_booking($1,$2)', [employeeId, booking.id])
+    assert.equal((await client.query('SELECT count(*)::int AS count FROM notifications WHERE booking_id = $1', [booking.id])).rows[0].count, 2)
+    await client.query('ROLLBACK')
+    assert.equal((await events(booking.id)).rowCount, 1)
+
+    await pool.query('SELECT public.cancel_employee_booking($1,$2)', [employeeId, booking.id])
+    await pool.query('SELECT public.cancel_employee_booking($1,$2)', [employeeId, booking.id])
+    assert.deepEqual((await events(booking.id)).rows.map(row => row.event_type), ['BOOKING_CANCELED', 'BOOKING_CONFIRMED'])
+    await pool.query('SELECT public.read_all_employee_notifications($1)', [employeeId])
+    assert.ok((await events(booking.id)).rows.every(row => row.read_at instanceof Date))
+    assert.deepEqual((await events(other.id)).rows, [{ event_type: 'BOOKING_CONFIRMED', read_at: null }])
+    await pool.query('DELETE FROM bookings WHERE id = $1', [booking.id])
+    assert.equal((await events(booking.id)).rowCount, 0)
+  } finally {
+    await client.query('ROLLBACK')
+    client.release()
   }
 })
