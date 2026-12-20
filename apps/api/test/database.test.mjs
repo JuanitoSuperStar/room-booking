@@ -146,3 +146,36 @@ test('bookings can be adjacent, overlap in separate rooms, and reuse a canceled 
     constraint: 'bookings_valid_duration',
   })
 })
+
+test('cancellation checks the clock after obtaining the owner’s row lock', async t => {
+  const { employeeId, otherEmployeeId, roomId } = await createBookingFixtures(t)
+  const { rows: [{ id }] } = await pool.query(`
+    WITH boundary AS (SELECT clock_timestamp() + interval '2 seconds' AS start_at)
+    INSERT INTO bookings (room_id, employee_id, starts_at, ends_at)
+    SELECT $1, $2, start_at, start_at + interval '30 minutes' FROM boundary
+    RETURNING id
+  `, [roomId, employeeId])
+  const locker = new pg.Client({ connectionString, statement_timeout: 10_000 })
+  const canceller = new pg.Client({ connectionString, statement_timeout: 10_000 })
+
+  try {
+    await Promise.all([locker.connect(), canceller.connect()])
+    const { rows: [{ pid }] } = await canceller.query('SELECT pg_backend_pid() AS pid')
+    await locker.query('BEGIN')
+    await locker.query('SELECT id FROM bookings WHERE id = $1 FOR UPDATE', [id])
+    assert.equal((await locker.query('SELECT starts_at > clock_timestamp() AS future FROM bookings WHERE id = $1', [id])).rows[0].future, true)
+    const waiting = canceller.query('SELECT public.cancel_employee_booking($1,$2) AS outcome', [employeeId, id])
+    // The cancellation must wait for the row before the clock reaches its start.
+    await waitForBlockingTransaction(locker, pid)
+    await locker.query(`
+      SELECT pg_sleep(greatest(0, extract(epoch FROM starts_at - clock_timestamp()) + 0.05))
+      FROM bookings WHERE id = $1
+    `, [id])
+    await locker.query('COMMIT')
+    assert.deepEqual((await waiting).rows, [{ outcome: 'started' }])
+    assert.equal((await pool.query('SELECT canceled_at FROM bookings WHERE id = $1', [id])).rows[0].canceled_at, null)
+    assert.deepEqual((await pool.query('SELECT public.cancel_employee_booking($1,$2) AS outcome', [otherEmployeeId, id])).rows, [{ outcome: 'not_found' }])
+  } finally {
+    await Promise.all([locker.end(), canceller.end()])
+  }
+})

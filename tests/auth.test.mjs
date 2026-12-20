@@ -447,3 +447,153 @@ test('AC-03/04/05 creates employee-owned bookings and resolves overlaps atomical
   await signOut(first)
   await signOut(second)
 })
+
+test('AC-06/07 lists private upcoming bookings and safely cancels only the owner’s future reservation', async t => {
+  const first = browser(), second = browser()
+  const firstEmployee = await signIn(first, ...accounts[0])
+  const secondEmployee = await signIn(second, ...accounts[1])
+  const admin = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking', password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await admin.connect()
+  const roomId = `management-test-${randomUUID()}`
+  const otherRoomId = roomId + '-other'
+  t.after(async () => {
+    try {
+      await admin.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
+      await admin.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
+    } finally {
+      await admin.end()
+    }
+  })
+  await admin.query("INSERT INTO rooms (id, name) VALUES ($1, 'Management room'), ($2, 'Second management room')", [roomId, otherRoomId])
+  const monday = new Date()
+  monday.setUTCDate(monday.getUTCDate() + 7)
+  while (monday.getUTCDay() !== 1) monday.setUTCDate(monday.getUTCDate() + 1)
+  const date = monday.toISOString().slice(0, 10)
+  const endpoint = origin + '/api/bookings'
+
+  async function create(client, room, startTime, title) {
+    const response = await client.visit(endpoint, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: room, date, startTime, durationMinutes: 30, ...(title === undefined ? {} : { title }) }),
+    })
+    assert.equal(response.status, 201)
+    return response.json()
+  }
+  async function list(client) {
+    const response = await client.visit(endpoint)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return response.json()
+  }
+  const cancel = (client, id, requestOrigin = origin, options = {}) => client.visit(endpoint + '/' + id, {
+    method: 'DELETE', ...options, headers: { Origin: requestOrigin, ...options.headers },
+  })
+  async function error(response, status, code) {
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const body = await response.json()
+    assert.deepEqual(Object.keys(body).sort(), ['code', 'message'])
+    assert.equal(body.code, code)
+    return body
+  }
+  const ownLate = await create(first, roomId, '11:00', 'Private management meeting')
+  const ownEarly = await create(first, otherRoomId, '09:00')
+  const other = await create(second, roomId, '10:00', 'Other employee meeting')
+  const pastId = randomUUID(), canceledId = randomUUID()
+  await admin.query(`
+    WITH clock AS (SELECT clock_timestamp() - interval '1 minute' AS past)
+    INSERT INTO bookings (id, room_id, employee_id, starts_at, ends_at, title, canceled_at)
+    SELECT $1::uuid, $3::text, $4::uuid, past, past + interval '30 minutes', 'Elapsed booking', NULL::timestamptz FROM clock
+    UNION ALL
+    SELECT $2::uuid, $3::text, $4::uuid, ($5::date + time '17:00') AT TIME ZONE 'America/La_Paz',
+           ($5::date + time '17:30') AT TIME ZONE 'America/La_Paz', 'Canceled booking', clock_timestamp()
+  `, [pastId, canceledId, roomId, firstEmployee, date])
+
+  const firstList = await list(first)
+  const ownFixtures = firstList.filter(booking => [roomId, otherRoomId].includes(booking.roomId))
+  assert.deepEqual(ownFixtures, [
+    { ...ownEarly, roomName: 'Second management room' },
+    { ...ownLate, roomName: 'Management room' },
+  ])
+  assert.ok(!firstList.some(booking => [other.id, pastId, canceledId].includes(booking.id)))
+  const secondList = await list(second)
+  assert.deepEqual(secondList.filter(booking => booking.roomId === roomId), [{ ...other, roomName: 'Management room' }])
+  assert.ok(!secondList.some(booking => [ownEarly.id, ownLate.id, pastId, canceledId].includes(booking.id)))
+  assert.ok(!JSON.stringify(firstList).includes(secondEmployee))
+
+  await error(await browser().visit(endpoint), 401, 'AUTHENTICATION_REQUIRED')
+  await error(await cancel(browser(), ownLate.id), 401, 'AUTHENTICATION_REQUIRED')
+  await error(await first.visit(endpoint + '?employeeId=' + secondEmployee), 400, 'INVALID_BOOKING')
+  await error(await cancel(first, 'invalid-id'), 400, 'INVALID_BOOKING')
+  await error(await cancel(first, '%FF'), 400, 'INVALID_BOOKING')
+  await error(await cancel(first, '%FF', 'http://other.example.test'), 403, 'INVALID_ORIGIN')
+  await error(await cancel(first, ownLate.id, 'http://other.example.test'), 403, 'INVALID_ORIGIN')
+  await error(await first.visit(endpoint + '/' + ownLate.id, { method: 'DELETE' }), 403, 'INVALID_ORIGIN')
+  await error(await cancel(first, ownLate.id + '?employeeId=' + secondEmployee), 400, 'INVALID_BOOKING')
+  for (const body of ['{}', '{"broken"', 'arbitrary text']) {
+    await error(await cancel(first, ownLate.id, origin, { headers: { 'Content-Type': 'application/json' }, body }), 400, 'INVALID_BOOKING')
+  }
+  const missing = await error(await cancel(first, randomUUID()), 404, 'BOOKING_NOT_FOUND')
+  for (const foreignId of [ownLate.id, pastId, canceledId]) {
+    assert.deepEqual(await error(await cancel(second, foreignId), 404, 'BOOKING_NOT_FOUND'), missing)
+  }
+  assert.deepEqual(await error(await cancel(first, other.id), 404, 'BOOKING_NOT_FOUND'), missing)
+  await error(await cancel(first, pastId), 409, 'BOOKING_STARTED')
+  assert.equal((await admin.query('SELECT canceled_at FROM bookings WHERE id = $1', [pastId])).rows[0].canceled_at, null)
+  assert.equal((await admin.query('SELECT canceled_at FROM bookings WHERE id = $1', [ownLate.id])).rows[0].canceled_at, null)
+
+  const repeated = await Promise.all([cancel(first, ownLate.id), cancel(first, ownLate.id)])
+  for (const response of repeated) {
+    assert.equal(response.status, 204)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(await response.text(), '')
+  }
+  assert.equal((await cancel(first, canceledId)).status, 204)
+  const { rows: [saved] } = await admin.query('SELECT canceled_at, starts_at FROM bookings WHERE id = $1', [ownLate.id])
+  assert.ok(saved.canceled_at instanceof Date && saved.canceled_at < saved.starts_at)
+  assert.ok(!(await list(first)).some(booking => booking.id === ownLate.id))
+  assert.deepEqual(await error(await cancel(second, ownLate.id), 404, 'BOOKING_NOT_FOUND'), missing)
+
+  const availabilityUrl = `${origin}/api/rooms/${roomId}/availability?date=${date}`
+  let schedule = await (await second.visit(availabilityUrl)).json()
+  assert.equal(schedule.slots.find(slot => slot.startTime === '11:00').status, 'available')
+  const replacement = await create(second, roomId, '11:00')
+  assert.notEqual(replacement.id, ownLate.id)
+  schedule = await (await first.visit(availabilityUrl)).json()
+  assert.equal(schedule.slots.find(slot => slot.startTime === '11:00').status, 'occupied')
+
+  const runtime = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking_app', password: process.env.APP_DB_PASSWORD ?? 'room_booking_app_dev',
+  })
+  await runtime.connect()
+  try {
+    await assert.rejects(runtime.query('SELECT title FROM bookings'), { code: '42501' })
+    await assert.rejects(runtime.query('SELECT employee_id FROM bookings'), { code: '42501' })
+    await assert.rejects(runtime.query('UPDATE bookings SET canceled_at = NULL WHERE id = $1', [ownLate.id]), { code: '42501' })
+    await assert.rejects(runtime.query('DELETE FROM bookings WHERE id = $1', [ownLate.id]), { code: '42501' })
+    const { rows } = await runtime.query(`SELECT
+      has_function_privilege(current_user, 'public.employee_upcoming_bookings(uuid)', 'EXECUTE') AS list_allowed,
+      has_function_privilege(current_user, 'public.cancel_employee_booking(uuid,uuid)', 'EXECUTE') AS cancel_allowed`)
+    assert.deepEqual(rows, [{ list_allowed: true, cancel_allowed: true }])
+  } finally {
+    await runtime.end()
+  }
+  const { rows } = await admin.query(`
+    SELECT p.proname, p.prosecdef, p.proconfig,
+           NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                       WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_revoked
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname IN ('employee_upcoming_bookings', 'cancel_employee_booking')
+    ORDER BY p.proname
+  `)
+  assert.equal(rows.length, 2)
+  assert.ok(rows.every(row => row.prosecdef && row.public_revoked && row.proconfig.includes('search_path=pg_catalog, pg_temp')))
+  await signOut(first)
+  await error(await first.visit(endpoint), 401, 'AUTHENTICATION_REQUIRED')
+  await error(await cancel(first, ownEarly.id), 401, 'AUTHENTICATION_REQUIRED')
+  await signOut(second)
+})
