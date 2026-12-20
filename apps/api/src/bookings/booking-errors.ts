@@ -1,0 +1,20 @@
+import { HttpException } from '@nestjs/common'
+
+const bookingErrors = {
+  INVALID_BOOKING: { status: 400, message: 'The booking data or selected time is invalid.' },
+  AUTHENTICATION_REQUIRED: { status: 401, message: 'Sign in to make a booking.' },
+  INVALID_ORIGIN: { status: 403, message: 'Invalid request origin.' },
+  ROOM_NOT_FOUND: { status: 404, message: 'Room not found.' },
+  BOOKING_CONFLICT: { status: 409, message: 'This room is already booked for the selected time.' },
+} as const
+
+export type BookingErrorCode = keyof typeof bookingErrors
+
+export function bookingError(code: BookingErrorCode) {
+  const { status, message } = bookingErrors[code]
+  return new HttpException({ code, message }, status)
+}
+
+export function bookingErrorExample(code: BookingErrorCode) {
+  return { code, message: bookingErrors[code].message }
+}

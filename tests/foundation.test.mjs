@@ -113,6 +113,32 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.ok(availability.parameters.some(p => p.name === 'roomId' && p.in === 'path' && p.required))
     assert.ok(availability.parameters.some(p => p.name === 'date' && p.in === 'query' && p.required))
 
+    const booking = contract.paths['/api/bookings'].post
+    assert.deepEqual(booking.security, [{ roomBookingSession: [] }])
+    assert.deepEqual(Object.keys(booking.responses), ['201', '400', '401', '403', '404', '409'])
+    assert.ok(booking.parameters.some(p => p.name === 'Origin' && p.in === 'header' && p.required))
+    const bookingBody = booking.requestBody.content['application/json']
+    assert.deepEqual(bookingBody.schema.required, ['roomId', 'date', 'startTime', 'durationMinutes'])
+    assert.equal(bookingBody.schema.additionalProperties, false)
+    assert.ok(bookingBody.examples.withTitle.value.title)
+    assert.equal(bookingBody.examples.withoutTitle.value.title, undefined)
+    for (const [status, code] of [['400', 'INVALID_BOOKING'], ['401', 'AUTHENTICATION_REQUIRED'], ['403', 'INVALID_ORIGIN'], ['404', 'ROOM_NOT_FOUND'], ['409', 'BOOKING_CONFLICT']]) {
+      const body = booking.responses[status].content['application/json']
+      assert.equal(body.example.code, code)
+      assert.ok(body.example.message)
+    }
+    const unauthenticatedBooking = await fetch(base + '/api/bookings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bookingBody.examples.withTitle.value),
+    })
+    assert.equal(unauthenticatedBooking.status, 401)
+    assert.equal(unauthenticatedBooking.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(await unauthenticatedBooking.json(), booking.responses['401'].content['application/json'].example)
+    const malformedBooking = await fetch(base + '/api/bookings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{truncated-secret',
+    })
+    assert.equal(malformedBooking.status, 401)
+    assert.deepEqual(await malformedBooking.json(), booking.responses['401'].content['application/json'].example)
+
     const foreignLogin = await fetch(base + '/api/auth/login', {
       method: 'POST', headers: { Origin: 'http://other.example.test' },
     })
