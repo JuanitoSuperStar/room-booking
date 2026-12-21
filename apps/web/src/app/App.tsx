@@ -109,8 +109,8 @@ export function App() {
       }
     }
     function onForeground() {
-      if (document.visibilityState === 'visible' && !sessionRequest.current) {
-        if (document.activeElement instanceof HTMLElement) previousFocus.current = document.activeElement
+      if (document.visibilityState === 'visible') {
+        if (!sessionRequest.current && document.activeElement instanceof HTMLElement) previousFocus.current = document.activeElement
         void checkSession()
       }
     }

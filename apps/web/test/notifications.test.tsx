@@ -56,9 +56,10 @@ function mockApi(options: {
     const url = new URL(String(input), 'http://localhost:5173')
     if (url.pathname === '/api/health') return Response.json({ status: 'ok' })
     if (url.pathname === '/api/auth/me') {
-      await options.sessionDelay?.()
+      const employeeId = employee()
       const status = options.session?.() ?? 200
-      return status === 200 ? Response.json({ employeeId: employee() }) : new Response(null, { status })
+      await options.sessionDelay?.()
+      return status === 200 ? Response.json({ employeeId }) : new Response(null, { status })
     }
     if (url.pathname === '/api/notifications') {
       state.reads++
@@ -212,14 +213,19 @@ test('returning to a verified tab refreshes the inbox; account changes clear all
     fireEvent(document, new dom.window.Event('visibilitychange'))
     await bell(1)
     await waitFor(() => assert.ok(!screen.queryByRole('heading', { name: 'Booking canceled' })))
+    let releasePrevious!: () => void
+    sessionDelay = new Promise<void>(done => { releasePrevious = done })
+    fireEvent(window, new dom.window.Event('focus'))
+    await screen.findByText('Checking your session…')
+    assert.ok(!screen.queryByRole('heading', { name: 'Your notifications' }))
     employeeId = 'employee-two'
     let release!: () => void
     sessionDelay = new Promise<void>(done => { release = done })
     fireEvent(window, new dom.window.Event('focus'))
-    await screen.findByText('Checking your session…')
-    assert.ok(!screen.queryByRole('heading', { name: 'Your notifications' }))
     release()
     await screen.findByText(/Sajama ·/)
+    releasePrevious()
+    await waitFor(() => assert.ok(!screen.queryByText(/Andes ·/)))
     assert.ok(!screen.queryByText(/Andes ·/))
     await bell(1)
   } finally {
