@@ -597,3 +597,171 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
   await error(await cancel(first, ownEarly.id), 401, 'AUTHENTICATION_REQUIRED')
   await signOut(second)
 })
+
+test('the notification inbox is private, persistent and updated exactly once per successful booking action', async t => {
+  const first = browser(), second = browser()
+  const firstEmployee = await signIn(first, ...accounts[0])
+  const secondEmployee = await signIn(second, ...accounts[1])
+  const admin = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking', password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await admin.connect()
+  const roomId = `notifications-test-${randomUUID()}`
+  t.after(async () => {
+    try {
+      await admin.query('DELETE FROM bookings WHERE room_id = $1', [roomId])
+      await admin.query('DELETE FROM rooms WHERE id = $1', [roomId])
+    } finally {
+      await admin.end()
+    }
+  })
+  await admin.query("INSERT INTO rooms (id, name) VALUES ($1, 'Notifications room')", [roomId])
+  const monday = new Date()
+  monday.setUTCDate(monday.getUTCDate() + 7)
+  while (monday.getUTCDay() !== 1) monday.setUTCDate(monday.getUTCDate() + 1)
+  const date = monday.toISOString().slice(0, 10)
+  const bookingEndpoint = origin + '/api/bookings'
+  const endpoint = origin + '/api/notifications'
+  const create = (client, startTime) => client.visit(bookingEndpoint, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roomId, date, startTime, durationMinutes: 30, title: 'A private title' }),
+  })
+  const cancel = (client, id) => client.visit(bookingEndpoint + '/' + id, {
+    method: 'DELETE', headers: { Origin: origin },
+  })
+  const mark = (client, path, requestOrigin = origin, options = {}) => client.visit(endpoint + path, {
+    method: 'PATCH', ...options, headers: { Origin: requestOrigin, ...options.headers },
+  })
+  async function list(client) {
+    const response = await client.visit(endpoint)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const result = await response.json()
+    assert.equal(result.unreadCount, result.items.filter(item => item.readAt === null).length)
+    return result
+  }
+  async function error(response, status, code) {
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const body = await response.json()
+    assert.deepEqual(Object.keys(body).sort(), ['code', 'message'])
+    assert.equal(body.code, code)
+    return body
+  }
+  async function noContent(response) {
+    assert.equal(response.status, 204)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.equal(await response.text(), '')
+  }
+
+  const firstBefore = await list(first), secondBefore = await list(second)
+  const created = await create(first, '10:00')
+  assert.equal(created.status, 201)
+  const ownBooking = await created.json()
+  const foreign = await create(second, '11:00')
+  assert.equal(foreign.status, 201)
+  const otherBooking = await foreign.json()
+
+  await error(await create(second, '10:00'), 409, 'BOOKING_CONFLICT')
+  let own = await list(first), other = await list(second)
+  const ownEvent = own.items.find(item => item.bookingId === ownBooking.id)
+  const otherEvent = other.items.find(item => item.bookingId === otherBooking.id)
+  assert.deepEqual(ownEvent, {
+    id: ownEvent.id, bookingId: ownBooking.id, type: 'BOOKING_CONFIRMED',
+    createdAt: ownEvent.createdAt, readAt: null, roomName: 'Notifications room',
+    date, startTime: '10:00', endTime: '10:30',
+  })
+  assert.equal(own.unreadCount, firstBefore.unreadCount + 1)
+  assert.equal(other.unreadCount, secondBefore.unreadCount + 1)
+  assert.ok(!own.items.some(item => item.bookingId === otherBooking.id))
+  assert.ok(!other.items.some(item => item.bookingId === ownBooking.id))
+  assert.ok(!JSON.stringify(ownEvent).includes('A private title'))
+  assert.ok(!JSON.stringify(own).includes(secondEmployee))
+  assert.ok(!JSON.stringify(other).includes(firstEmployee))
+
+  const path = '/' + ownEvent.id + '/read'
+  const otherPath = '/' + otherEvent.id + '/read'
+  await error(await browser().visit(endpoint), 401, 'AUTHENTICATION_REQUIRED')
+  await error(await mark(browser(), path), 401, 'AUTHENTICATION_REQUIRED')
+  await error(await mark(browser(), '/read-all'), 401, 'AUTHENTICATION_REQUIRED')
+  await error(await first.visit(endpoint + '?employeeId=' + secondEmployee), 400, 'INVALID_NOTIFICATION')
+  await error(await mark(first, '/invalid/read'), 400, 'INVALID_NOTIFICATION')
+  await error(await mark(first, '/%FF/read'), 400, 'INVALID_NOTIFICATION')
+  await error(await mark(first, path, 'http://other.example.test'), 403, 'INVALID_ORIGIN')
+  await error(await first.visit(endpoint + '/read-all', { method: 'PATCH' }), 403, 'INVALID_ORIGIN')
+  await error(await mark(first, '/read-all?employeeId=' + secondEmployee), 400, 'INVALID_NOTIFICATION')
+  for (const body of ['{}', '{"broken"']) {
+    await error(await mark(first, path, origin, { headers: { 'Content-Type': 'application/json' }, body }), 400, 'INVALID_NOTIFICATION')
+  }
+  const missing = await error(await mark(first, '/' + randomUUID() + '/read'), 404, 'NOTIFICATION_NOT_FOUND')
+  assert.deepEqual(await error(await mark(first, otherPath), 404, 'NOTIFICATION_NOT_FOUND'), missing)
+  assert.deepEqual(await error(await mark(second, path), 404, 'NOTIFICATION_NOT_FOUND'), missing)
+
+  await noContent(await mark(first, path))
+  const readAt = (await list(first)).items.find(item => item.id === ownEvent.id).readAt
+  assert.ok(readAt)
+  await Promise.all([mark(first, path), mark(first, path)]).then(responses => Promise.all(responses.map(noContent)))
+  assert.equal((await list(first)).items.find(item => item.id === ownEvent.id).readAt, readAt)
+  assert.equal((await list(second)).items.find(item => item.id === otherEvent.id).readAt, null)
+
+  await error(await cancel(second, ownBooking.id), 404, 'BOOKING_NOT_FOUND')
+  await Promise.all([cancel(first, ownBooking.id), cancel(first, ownBooking.id)]).then(responses => Promise.all(responses.map(noContent)))
+  own = await list(first)
+  const ownEvents = own.items.filter(item => item.bookingId === ownBooking.id)
+  assert.deepEqual(ownEvents.map(item => item.type), ['BOOKING_CANCELED', 'BOOKING_CONFIRMED'])
+  assert.equal(ownEvents[0].readAt, null)
+  assert.equal(ownEvents[1].readAt, readAt)
+  assert.equal(own.unreadCount, firstBefore.unreadCount + 1)
+  assert.equal((await list(second)).unreadCount, secondBefore.unreadCount + 1)
+
+  // Avoid marking pre-existing unread records when a developer runs this suite on a populated volume.
+  if (firstBefore.unreadCount === 0) {
+    await noContent(await mark(first, '/read-all'))
+    const afterAll = await list(first)
+    assert.equal(afterAll.unreadCount, 0)
+    assert.ok(afterAll.items.every(item => item.readAt))
+    await noContent(await mark(first, '/read-all'))
+    assert.deepEqual(await list(first), afterAll)
+  } else {
+    t.diagnostic('Bulk marking is exercised on a fresh test volume; preserving existing unread records in this environment.')
+    await noContent(await mark(first, '/' + ownEvents[0].id + '/read'))
+  }
+  assert.equal((await list(second)).items.find(item => item.id === otherEvent.id).readAt, null)
+
+  const runtime = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking_app', password: process.env.APP_DB_PASSWORD ?? 'room_booking_app_dev',
+  })
+  await runtime.connect()
+  try {
+    await assert.rejects(runtime.query('SELECT * FROM notifications'), { code: '42501' })
+    await assert.rejects(runtime.query('UPDATE notifications SET read_at = now()'), { code: '42501' })
+    await assert.rejects(runtime.query('DELETE FROM notifications'), { code: '42501' })
+    await assert.rejects(runtime.query("INSERT INTO notifications (booking_id,event_type) VALUES ($1,'BOOKING_CONFIRMED')", [ownBooking.id]), { code: '42501' })
+    const { rows: [privileges] } = await runtime.query(`SELECT
+      has_function_privilege(current_user, 'public.employee_notifications(uuid)', 'EXECUTE') AS list_allowed,
+      has_function_privilege(current_user, 'public.read_employee_notification(uuid,uuid)', 'EXECUTE') AS read_allowed,
+      has_function_privilege(current_user, 'public.read_all_employee_notifications(uuid)', 'EXECUTE') AS all_allowed,
+      has_function_privilege(current_user, 'public.record_booking_notification()', 'EXECUTE') AS trigger_allowed`)
+    assert.deepEqual(privileges, { list_allowed: true, read_allowed: true, all_allowed: true, trigger_allowed: false })
+  } finally {
+    await runtime.end()
+  }
+  const { rows } = await admin.query(`
+    SELECT p.prosecdef, p.proconfig,
+           NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                       WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_revoked
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname IN
+      ('employee_notifications','read_employee_notification','read_all_employee_notifications','record_booking_notification')`)
+  assert.equal(rows.length, 4)
+  assert.ok(rows.every(row => row.prosecdef && row.public_revoked && row.proconfig.includes('search_path=pg_catalog, pg_temp')))
+  const persisted = await list(first)
+  await signOut(first)
+  await error(await first.visit(endpoint), 401, 'AUTHENTICATION_REQUIRED')
+  await signIn(first, ...accounts[0])
+  assert.deepEqual(await list(first), persisted)
+  await signOut(first)
+  await signOut(second)
+})

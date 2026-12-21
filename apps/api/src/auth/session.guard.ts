@@ -5,6 +5,12 @@ export function activeSession(req: Request) {
   return !!req.session.employeeId && !!req.session.idToken && (req.session.expiresAt ?? 0) > Date.now()
 }
 
+export function protectedAccessError(req: Request, origin: string): 'AUTHENTICATION_REQUIRED' | 'INVALID_ORIGIN' | undefined {
+  if (!activeSession(req)) return 'AUTHENTICATION_REQUIRED'
+  const read = req.method === 'GET' || req.method === 'HEAD'
+  if (!read && req.get('Origin') !== origin) return 'INVALID_ORIGIN'
+}
+
 @Injectable()
 export class SessionGuard implements CanActivate {
   canActivate(context: ExecutionContext) {

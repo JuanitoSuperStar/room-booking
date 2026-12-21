@@ -58,6 +58,7 @@ function mockApi(options: ApiOptions = {}) {
   globalThis.fetch = async input => {
     const url = new URL(String(input), 'http://localhost:5173')
     options.requests?.push(url.pathname + url.search)
+    if (url.pathname === '/api/notifications') return Response.json({ items: [], unreadCount: 0 })
     if (url.pathname === '/api/health') return Response.json({ status: 'ok' })
     if (url.pathname === '/api/auth/me') {
       const status = options.session?.() ?? 200

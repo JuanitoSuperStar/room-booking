@@ -7,7 +7,7 @@ import { BookingDetailsDialog } from './BookingDetailsDialog'
 import { BookingListItem } from './BookingListItem'
 import { useUpcomingBookings } from './useUpcomingBookings'
 
-export function MyBookings({ onSessionExpired }: { onSessionExpired: () => void }) {
+export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionExpired: () => void; onBookingChanged?: () => void }) {
   const [params, setParams] = useSearchParams()
   const selectedId = params.get('booking')
   const { bookings, loading, failed, refresh, remove } = useUpcomingBookings(onSessionExpired)
@@ -44,6 +44,7 @@ export function MyBookings({ onSessionExpired }: { onSessionExpired: () => void 
     setSnapshot(null)
     closeDetails()
     notify({ tone: 'success', message: 'Booking canceled.' })
+    onBookingChanged?.()
   }
 
   return (
@@ -105,7 +106,7 @@ export function MyBookings({ onSessionExpired }: { onSessionExpired: () => void 
           )}
         </section>
       </div>
-      {details && <BookingDetailsDialog key={details.id} booking={details} upcoming={!!selectedBooking} checking={loading} failed={failed} onClose={closeDetails} onCanceled={onCanceled} onRefresh={refresh} onSessionExpired={onSessionExpired} fallbackFocusRef={heading} />}
+      {details && <BookingDetailsDialog key={details.id} booking={details} upcoming={!!selectedBooking} checking={loading} failed={failed} onClose={closeDetails} onCanceled={onCanceled} onRefresh={() => { refresh(); onBookingChanged?.() }} onSessionExpired={onSessionExpired} fallbackFocusRef={heading} />}
     </main>
   )
 }

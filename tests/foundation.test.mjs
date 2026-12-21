@@ -19,7 +19,7 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.equal(home.status, 200)
     const homeHtml = await home.text()
     assert.match(homeHtml, /<title>Room Booking<\/title>/)
-    for (const path of ['/dashboard', '/availability?room=room-andes&date=2030-01-07', '/bookings?booking=1f67f1fc-77ea-414f-abad-31c0820cfddb']) {
+    for (const path of ['/dashboard', '/availability?room=room-andes&date=2030-01-07', '/bookings?booking=1f67f1fc-77ea-414f-abad-31c0820cfddb', '/notifications']) {
       const page = await fetch(base + path)
       assert.equal(page.status, 200)
       assert.equal(await page.text(), homeHtml)
@@ -162,6 +162,38 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.equal(response.headers.get('cache-control'), 'no-store')
       assert.deepEqual(await response.json(), operation.responses['401'].content['application/json'].example)
     }
+
+    const notifications = contract.paths['/api/notifications'].get
+    const mark = contract.paths['/api/notifications/{notificationId}/read'].patch
+    const markAll = contract.paths['/api/notifications/read-all'].patch
+    assert.deepEqual(Object.keys(notifications.responses), ['200', '400', '401'])
+    assert.deepEqual(Object.keys(mark.responses), ['204', '400', '401', '403', '404'])
+    assert.deepEqual(Object.keys(markAll.responses), ['204', '400', '401', '403'])
+    assert.deepEqual(notifications.responses['200'].content['application/json'].examples.empty.value, { items: [], unreadCount: 0 })
+    assert.ok(notifications.responses['200'].content['application/json'].examples.unread.value.items[0].bookingId)
+    for (const [path, method, operation] of [
+      ['/api/notifications', 'GET', notifications],
+      ['/api/notifications/3f451d4f-f79e-42e7-849e-04344128cce9/read', 'PATCH', mark],
+      ['/api/notifications/read-all', 'PATCH', markAll],
+    ]) {
+      assert.deepEqual(operation.security, [{ roomBookingSession: [] }])
+      assert.match(operation.description, /fetch\(/)
+      assert.equal(operation.requestBody, undefined)
+      if (method === 'PATCH') {
+        assert.ok(operation.parameters.some(p => p.name === 'Origin' && p.in === 'header' && p.required))
+        assert.equal(operation.responses['204'].content, undefined)
+      }
+      for (const [status, response] of Object.entries(operation.responses)) {
+        if (Number(status) >= 400) assert.ok(response.content['application/json'].example.code)
+      }
+      const response = await fetch(base + path, { method })
+      assert.equal(response.status, 401)
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      assert.deepEqual(await response.json(), operation.responses['401'].content['application/json'].example)
+    }
+    const malformedNotification = await fetch(base + '/api/notifications/%FF/read', { method: 'PATCH' })
+    assert.equal(malformedNotification.status, 401)
+    assert.deepEqual(await malformedNotification.json(), mark.responses['401'].content['application/json'].example)
 
     const foreignLogin = await fetch(base + '/api/auth/login', {
       method: 'POST', headers: { Origin: 'http://other.example.test' },

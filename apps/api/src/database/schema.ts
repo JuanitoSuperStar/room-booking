@@ -38,6 +38,21 @@ export const bookings = pgTable(
   ],
 )
 
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id, { onDelete: 'cascade' }),
+    eventType: text('event_type').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+    readAt: timestamp('read_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('notifications_booking_event_unique').on(table.bookingId, table.eventType),
+    check('notifications_valid_event', sql`${table.eventType} IN ('BOOKING_CONFIRMED', 'BOOKING_CANCELED')`),
+  ],
+)
+
 export const appSessions = pgTable('app_sessions', {
   sid: varchar('sid').primaryKey(),
   sess: json('sess').notNull(),
