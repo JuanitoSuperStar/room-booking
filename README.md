@@ -1,6 +1,18 @@
 # Room Booking
 
-Room Booking is a full-stack application for meeting rooms in a small office. The V1 design covers availability, reservations, and cancellation by the employee who booked the room.
+Room Booking is a full-stack meeting room booking application for a small office. V1 includes Keycloak sign-in for two demo employees, availability in Bolivia time for three meeting rooms, private reservations and cancellation, and a persistent personal notification inbox.
+
+![Altiplano dashboard with availability and upcoming reservations](docs/screenshots/dashboard.jpg)
+
+| Availability | My bookings |
+| --- | --- |
+| ![Room availability with a selected date and occupied times](docs/screenshots/availability.jpg) | ![Employee's upcoming reservations](docs/screenshots/my-bookings.jpg) |
+
+| Notifications | Mobile workspace |
+| --- | --- |
+| ![Personal notifications and unread count](docs/screenshots/notifications.jpg) | <img src="docs/screenshots/mobile.jpg" alt="Notification inbox on a mobile viewport" width="280"> |
+
+View the [V1 release](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v1.0.0) and [validation criteria](docs/v1-acceptance-criteria.md).
 
 ## Run everything in Docker
 
@@ -19,7 +31,20 @@ Compose starts the application, PostgreSQL, and Keycloak and applies the applica
 
 ### Try sign-in and sign-out
 
-Open the web app using `localhost` and select **Continue with Keycloak**. Use either `employee-one` with `employee_one_dev` or `employee-two` with `employee_two_dev`, or use the passwords you configured in `.env`. After signing in, the [Dashboard](http://localhost:3000/dashboard) shows today's room availability in Bolivia time. Use the sidebar or the room cards to open [Availability](http://localhost:3000/availability), where you can select a room and date to explore available, occupied and past slots. The selected room and date remain in the URL, so you can refresh or share the link. Select an available slot, choose a duration of 30, 60 or 90 minutes and optionally enter a title in the booking dialog. Confirm to reserve the room, see the confirmed details and refresh the agenda. Open [My bookings](http://localhost:3000/bookings) to view your upcoming reservations, filter by room or date, and open a booking’s details. Choose **Cancel booking** and confirm before the reservation starts to release the room. The dashboard shows the next upcoming booking and a short list of your reservations. Open [Notifications](http://localhost:3000/notifications) from the sidebar or bell to revisit confirmations and cancellations, see your unread count, and mark notifications as read individually or all at once. Open **Employee account** to view your employee ID and select **Sign out**. You can also browse to [the protected profile endpoint](http://localhost:3000/api/auth/me). The profile endpoint should now return HTTP 401. Repeat with the second account to see a different employee ID.
+Use the [web app](http://localhost:3000) with either preconfigured demo account. If you changed the passwords in `.env`, use the configured values.
+
+| Employee | Development password |
+| --- | --- |
+| `employee-one` | `employee_one_dev` |
+| `employee-two` | `employee_two_dev` |
+
+1. Select **Continue with Keycloak** and sign in as `employee-one`. The [Dashboard](http://localhost:3000/dashboard) shows today's room availability and your upcoming reservations in Bolivia time.
+2. Open [Availability](http://localhost:3000/availability). Select Andes and a future weekday, then choose an available time such as 10:00, a supported duration (30, 60 or 90 minutes), and an optional meeting title. Confirm the reservation to update the agenda and see the success notification.
+3. Open [My bookings](http://localhost:3000/bookings) to view the reservation and its details. Use the room and date filters if needed. The [Notifications](http://localhost:3000/notifications) bell opens your personal inbox, where you can mark individual or all notifications as read.
+4. Open **Employee account** and select **Sign out**. [The protected profile endpoint](http://localhost:3000/api/auth/me) now returns HTTP 401. Sign in as `employee-two` and return to the same room and date. The reserved time shows as occupied and its booking details remain private.
+5. Sign out and return as `employee-one`. In My bookings, open your reservation, select **Cancel booking**, and confirm before the start time. Follow **View released time** to the available slot, then open Notifications to see the cancellation event. [See the cancellation confirmation dialog](docs/screenshots/cancellation.jpg).
+
+The agenda retains the selected room and date in the URL when you refresh or share its link. Bookings belong to the authenticated employee and cannot overlap in the same room.
 
 ### Local Keycloak
 
@@ -111,7 +136,15 @@ The backend design is a modular monolith. The booking module uses ports and adap
 npm test
 ```
 
-The test command builds both workspaces, checks the served web page and workspace routes, health endpoint, Swagger UI and OpenAPI document, and runs the availability, navigation, session, booking, dialog and toast UI tests. CI also builds and starts the Compose services.
+The test command builds both workspaces, checks the served web page and workspace routes, health endpoint, Swagger UI and OpenAPI document, includes regression cases for missing web assets, and runs the availability, navigation, session, booking, dialog and notification UI tests.
+
+With Compose running, the following check exercises the app in the actual Docker image, including the JavaScript asset referenced by the built page.
+
+```sh
+node --env-file-if-exists=.env tests/docker-smoke.mjs
+```
+
+CI runs the smoke check, database tests, and the Keycloak application integration tests on fresh and existing application volumes.
 
 To check the migration and seed locally, set `DATABASE_URL` to a fresh test database with the migrations and seed applied, then run `npm run test:db`. CI performs these checks with PostgreSQL 17.
 
@@ -121,6 +154,7 @@ With the Compose stack running and npm dependencies installed, run `node --env-f
 
 - [Continue work from another chat or computer](docs/PROJECT_STATUS.md)
 - [V1 acceptance criteria](docs/v1-acceptance-criteria.md)
+- [V1 validation record](docs/v1-validation.md)
 - [Authentication API](docs/api/authentication.md)
 - [Room availability API](docs/api/room-availability.md)
 - [Create booking contract](docs/api/create-booking.md)

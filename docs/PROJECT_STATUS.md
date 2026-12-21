@@ -9,15 +9,18 @@ Start here when switching Codex chats or moving to another computer.
 3. Check the local checkout with `git status --short --branch`. Compare it with the issue or pull request before editing. On a new computer, clone the private repository with your GitHub account and open that clone as the local project in Codex.
 4. Read the [V1 acceptance criteria](v1-acceptance-criteria.md) for the agreed product behavior. For booking creation, also read the [create-booking contract](api/create-booking.md).
 
-## Foundation handoff
+## V1 handoff
 
-The foundation is in [PR #1](https://github.com/JuanitoSuperStar/room-booking/pull/1), on branch `chore/monorepo-foundation`. The [foundation CI run](https://github.com/JuanitoSuperStar/room-booking/actions/runs/49966153859) passed the build, smoke test, and Docker Compose startup. Check the PR for results on later commits.
+The employee-facing V1 implements the [seven acceptance criteria](v1-acceptance-criteria.md) and the approved Altiplano workspace. It includes Keycloak sessions, room availability, booking creation and concurrency protection, private upcoming reservations and cancellation, and persistent personal notifications.
 
-The next hands-on check is [issue #2](https://github.com/JuanitoSuperStar/room-booking/issues/2). On the computer with Docker, use the PR branch while it is open, or use `main` after the foundation is merged. Start it with `docker compose up --build`, try the web app and Swagger UI, and record the tested commit and result in the issue.
+- [V1 validation and release ticket #32](https://github.com/JuanitoSuperStar/room-booking/issues/32) tracks the final acceptance evidence and release commit.
+- [GitHub releases](https://github.com/JuanitoSuperStar/room-booking/releases) records the published version and release notes.
+- [V1 validation record](v1-validation.md) describes the tested environment and reproducible checks.
+- [README](../README.md) contains complete Docker Compose, split development, and Docker-free preview instructions and the employee walkthrough.
 
-## V1 roadmap
+The two original infrastructure follow-ups are complete: [Docker web smoke #8](https://github.com/JuanitoSuperStar/room-booking/issues/8) and [Docker-free preview #9](https://github.com/JuanitoSuperStar/room-booking/issues/9). CI runs the build and frontend suite, database verification, the post-Compose web smoke, and the Keycloak integration checks.
 
-Review and validate the foundation, then work through PostgreSQL setup, sign-in and sign-out, room availability, booking creation, viewing and canceling your own bookings, and the portfolio demo. Define each ticket's scope and acceptance checks when it becomes the next agreed piece of work.
+For development, start from the current `main` branch or the release tag recorded in #32, then follow the README. Track further enhancements and regressions in GitHub issues with their own acceptance checks.
 
 ## Record progress before switching contexts
 
