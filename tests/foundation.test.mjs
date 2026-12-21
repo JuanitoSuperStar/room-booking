@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { test } from 'node:test'
 import { createApp } from '../apps/api/dist/app.js'
+import { verifyWebSurface } from './web-smoke.mjs'
 
 test('serves the web build, health endpoint, and OpenAPI documentation', async () => {
   const app = await createApp(true, {
@@ -12,28 +15,9 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
   try {
     await app.listen(0, '127.0.0.1')
     const base = await app.getUrl()
-    const [home, health, openApi, swagger] = await Promise.all(
-      ['/', '/api/health', '/api/openapi.json', '/api/docs'].map(path => fetch(base + path)),
-    )
-
-    assert.equal(home.status, 200)
-    const homeHtml = await home.text()
-    assert.match(homeHtml, /<title>Room Booking<\/title>/)
-    for (const path of ['/dashboard', '/availability?room=room-andes&date=2030-01-07', '/bookings?booking=1f67f1fc-77ea-414f-abad-31c0820cfddb', '/notifications']) {
-      const page = await fetch(base + path)
-      assert.equal(page.status, 200)
-      assert.equal(await page.text(), homeHtml)
-    }
+    const contract = await verifyWebSurface(base)
     assert.equal((await fetch(base + '/api/unknown-route')).status, 404)
     assert.equal((await fetch(base + '/unknown-page')).status, 404)
-    assert.equal(health.status, 200)
-    assert.deepEqual(await health.json(), { status: 'ok' })
-    assert.equal(openApi.status, 200)
-    const contract = await openApi.json()
-    assert.equal(contract.info.title, 'Room Booking API')
-    assert.ok(contract.paths['/api/health'].get.responses['200'])
-    assert.equal(swagger.status, 200)
-    assert.match(await swagger.text(), /Swagger UI/)
 
     const login = contract.paths['/api/auth/login'].post
     const callback = contract.paths['/api/auth/callback'].get
@@ -203,5 +187,51 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.equal((await fetch(base + '/api/auth/login')).status, 404)
   } finally {
     await app.close()
+  }
+})
+
+test('the shared web smoke rejects missing HTML, unavailable JavaScript and unavailable Swagger UI', async () => {
+  let failure = 'page'
+  const homeHtml = '<title>Room Booking</title><script type="module" src="/assets/index-hashed.js"></script>'
+  const server = createServer((req, res) => {
+    function send(status, type, body) {
+      res.writeHead(status, { 'Content-Type': type })
+      res.end(body)
+    }
+
+    if (req.url === '/api/health') return send(200, 'application/json', '{"status":"ok"}')
+    if (req.url === '/api/openapi.json') return send(200, 'application/json', '{"info":{"title":"Room Booking API"},"paths":{"/api/health":{"get":{"responses":{"200":{}}}}}}')
+    if (req.url === '/api/docs') {
+      if (failure === 'swagger') return send(404, 'text/plain', 'Not found')
+      return send(200, 'text/html', '<title>Swagger UI</title>')
+    }
+    if (req.url === '/assets/index-hashed.js') {
+      if (failure === 'asset') return send(404, 'text/plain', 'Not found')
+      if (failure === 'fallback') return send(200, 'text/html', homeHtml)
+      if (failure === 'empty') return send(200, 'text/javascript', '')
+      return send(200, 'text/javascript', 'console.log("ready")')
+    }
+    if (failure === 'page') return send(404, 'text/plain', 'Not found')
+    send(200, 'text/html', homeHtml)
+  })
+
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    await assert.rejects(verifyWebSurface(base), /\/ should return HTTP 200/)
+    failure = 'asset'
+    await assert.rejects(verifyWebSurface(base), /index-hashed\.js should return HTTP 200/)
+    failure = 'fallback'
+    await assert.rejects(verifyWebSurface(base), /JavaScript content type/)
+    failure = 'empty'
+    await assert.rejects(verifyWebSurface(base), /must not be empty/)
+    failure = 'swagger'
+    await assert.rejects(verifyWebSurface(base), /\/api\/docs should return HTTP 200/)
+    failure = null
+    await verifyWebSurface(base)
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   }
 })
