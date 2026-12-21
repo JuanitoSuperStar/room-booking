@@ -128,7 +128,7 @@ Drizzle migration files live in `apps/api/migrations`. After editing the schema,
 | `infrastructure` | Local Keycloak realm and PostgreSQL provisioning |
 | `docs` | Acceptance criteria and API contracts |
 
-The backend design is a modular monolith. The booking module uses ports and adapters so booking rules can be tested separately from HTTP and PostgreSQL. The frontend groups UI, interaction state, and API calls by feature.
+The backend is a modular monolith. NestJS modules group HTTP controllers, session guards, booking validation, and PostgreSQL repositories by feature. The frontend groups UI, interaction state, and API calls by feature.
 
 ## Testing
 

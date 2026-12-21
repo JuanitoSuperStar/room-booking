@@ -13,16 +13,18 @@ Use the [README startup instructions](../README.md) for default ports. From a cl
 ```sh
 export COMPOSE_PROJECT_NAME=room-booking-v1-check
 export APP_PORT=13032 POSTGRES_PORT=15432 KEYCLOAK_PORT=18032
-export DATABASE_URL=postgresql://room_booking:room_booking_dev@127.0.0.1:15432/room_booking
 npm ci
 npm test
 docker compose up --build --wait --wait-timeout 150
 node tests/docker-smoke.mjs
-npm run db:migrate
-npm run db:migrate
-npm run db:seed
-npm run db:seed
-npm run test:db
+(
+  export DATABASE_URL=postgresql://room_booking:room_booking_dev@127.0.0.1:15432/room_booking
+  npm run db:migrate
+  npm run db:migrate
+  npm run db:seed
+  npm run db:seed
+  npm run test:db
+)
 node tests/keycloak-smoke.mjs
 npm run test:auth
 docker compose down
@@ -50,5 +52,5 @@ Use a new test project name for a fresh volume. Both migrations and demo room se
 - Full Docker web and Keycloak smoke passed. `npm run test:auth`: 6/6 passed with two accounts, including AC-01–AC-07 and notification history.
 - Full service recreation with the same volume: before and after snapshots matched exactly (three bookings, two active and one canceled, four notifications, all read). The post-restart Docker smoke and browser reload passed.
 - Browser desktop and 390 px mobile verification passed. The [README](../README.md) links to actual screenshots in [docs/screenshots](screenshots/); all booking titles and data shown are from the isolated demo.
-- Split development: `npm run infra:up` created only PostgreSQL and Keycloak. Started `npm run dev` in each workspace, using API port 13032 and Vite port 5173. Both health routes, Keycloak smoke, all 6 application integration tests through Vite, and browser sign-in and persisted bookings/notifications passed.
+- Split development: `npm run infra:up` created only PostgreSQL and Keycloak. Started `npm run dev` in each workspace, using API port 13032 and Vite port 5173. Both health routes, Keycloak smoke, all 6 application integration tests through Vite (`APP_PORT=5173 POSTGRES_PORT=15432 KEYCLOAK_PORT=18032 npm run test:auth`), and browser sign-in and persisted bookings/notifications passed.
 - Docker-free preview: stopped the isolated infrastructure and started the root `npm run dev`. Verified the configured PostgreSQL and Keycloak ports were offline, the Vite page and proxied health returned HTTP 200, anonymous profile returned 401, Swagger and OpenAPI 1.0.0 loaded, and the browser displayed the sign-in screen with API connected.
