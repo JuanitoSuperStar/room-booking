@@ -81,7 +81,7 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
   if (existsSync(webIndex)) {
     app.useStaticAssets(webRoot)
     const server: Express = app.getHttpAdapter().getInstance()
-    server.get(['/dashboard', '/availability', '/bookings', '/notifications'], (_req, res) => res.sendFile(webIndex))
+    server.get(['/dashboard', '/availability', '/bookings', '/notifications'], (_req, res) => res.sendFile('index.html', { root: webRoot }))
   }
 
   return app
