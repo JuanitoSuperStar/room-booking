@@ -30,6 +30,21 @@ The Compose image runs in development mode with loopback-only HTTP. The Keycloak
 
 Choose credentials before the first start. Existing database role passwords, Keycloak user passwords and client secrets persist across restarts. Update those values in PostgreSQL or Keycloak before changing the corresponding local setting on an initialized volume.
 
+## Preview the frontend without Docker
+
+Use Node.js 22.12 or later and npm. With ports `3000` (API) and `5173` (frontend) free, run these commands from the repository root:
+
+```sh
+npm ci
+npm run dev
+```
+
+This starts NestJS and Vite with live reload. Open [the frontend](http://localhost:5173/) in a private browser window to see the signed-out screen and the **API connected** status. Open [the proxied health endpoint](http://localhost:5173/api/health) to verify that it returns `{"status":"ok"}`. [Swagger UI](http://localhost:3000/api/docs) and the [OpenAPI document](http://localhost:3000/api/openapi.json) are also available.
+
+PostgreSQL and Keycloak are required to sign in, view availability, book and cancel rooms, and use the personal inbox. For the complete application and integration checks, use [full Docker Compose](#run-everything-in-docker) or [the split development workflow](#run-the-api-and-frontend-separately).
+
+Stop both preview processes with Ctrl+C. If port `3000` is in use, set `APP_PORT` to a free port in a root `.env` file using the configuration described below, and use that port for the direct API and Swagger URLs.
+
 ## Run the API and frontend separately
 
 Use Node.js 22.12 or later, npm, and Docker Compose. If the full stack is running, stop it with `docker compose down` before switching to host development.
