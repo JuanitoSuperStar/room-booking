@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Altiplano — Users and roles design</title>
+</head>
+<body style="margin:0;padding:0;background:light-dark(#e9e5da,#151c17);color-scheme:light dark">
+<div id="altiplano-admin-preview">
+  <style>
+    @font-face{font-family:Instrument Sans;src:url("../../node_modules/@fontsource/instrument-sans/files/instrument-sans-latin-400-normal.woff2") format("woff2");font-weight:400;font-display:swap}
+    @font-face{font-family:Instrument Serif;src:url("../../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2") format("woff2");font-weight:400;font-display:swap}
+    #altiplano-admin-preview{color-scheme:light dark;--ink:light-dark(#25342a,#f2eddf);--muted:light-dark(#596359,#c0c7b8);--base:light-dark(#f3efe4,#1c231e);--paper:light-dark(#fffcf4,#28332a);--line:light-dark(#dfd8c7,#465345);--accent:light-dark(#36563e,#b8d2af);--active:light-dark(#f1e8cf,#423a27);--green:light-dark(#edf3e6,#2d4633);--green-ink:light-dark(#31543d,#c4e6c8);--red:light-dark(#f3e7df,#4a3530);--red-ink:light-dark(#80503e,#f0c1aa);--neutral:light-dark(#eeeae1,#384039);--display:"Instrument Serif",Georgia,serif;--sans:"Instrument Sans",system-ui,sans-serif;width:100%;margin:0;font:14px/1.45 var(--sans);color:var(--ink);container-type:inline-size}
+    #altiplano-admin-preview *{box-sizing:border-box}
+    #altiplano-admin-preview [hidden]{display:none!important}
+    #altiplano-admin-preview :is(h1,h2,h3,p){margin:0}
+    #altiplano-admin-preview :is(button,input,select,textarea){font:inherit;color:inherit}
+    #altiplano-admin-preview :is(button,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+    #altiplano-admin-preview button{min-height:40px;border-radius:9px;padding:8px 12px;border:1px solid var(--line);background:var(--paper);font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:normal}
+    #altiplano-admin-preview button:hover:not(:disabled){background:var(--active)}
+    #altiplano-admin-preview button:disabled{opacity:.53;cursor:default}
+    #altiplano-admin-preview .primary{background:#294934;color:#fff8e8;border-color:#294934}
+    #altiplano-admin-preview .primary:hover:not(:disabled){background:#36563e}
+    #altiplano-admin-preview .danger{background:var(--red);color:var(--red-ink);border-color:var(--red-ink)}
+    #altiplano-admin-preview .icon{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+    #altiplano-admin-preview .preview-control{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;color:var(--muted);font-size:12px}
+    #altiplano-admin-preview .preview-control label{display:flex;align-items:center;gap:8px;white-space:nowrap}
+    #altiplano-admin-preview .preview-control select{min-height:34px;font-size:12px;width:auto;max-width:180px}
+    #altiplano-admin-preview .shell{display:grid;grid-template-columns:clamp(184px,16vw,220px) minmax(0,1fr);background:var(--base);overflow:hidden;min-height:max(620px,calc(100dvh - 60px))}
+    #altiplano-admin-preview .sidebar{display:flex;flex-direction:column;gap:21px;padding:21px 11px 15px;background:var(--paper);border-right:1px solid var(--line)}
+    #altiplano-admin-preview .brand{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:-.035em;white-space:nowrap}
+    #altiplano-admin-preview .mark{display:grid;place-items:center;flex:none;width:31px;height:31px;border-radius:9px;background:#233d2c;color:#f6d994}
+    #altiplano-admin-preview .mark .icon{width:20px;height:20px}
+    #altiplano-admin-preview .nav{display:grid;gap:3px}
+    #altiplano-admin-preview .nav-heading{margin:4px 8px;font-size:11px;color:var(--muted);font-weight:650;letter-spacing:.035em}
+    #altiplano-admin-preview .nav-item{display:flex;align-items:center;gap:9px;padding:10px 8px;min-height:40px;border:1px solid transparent;border-radius:9px;color:var(--muted);font-size:12px;text-align:left;justify-content:flex-start;white-space:nowrap;font-weight:600}
+    #altiplano-admin-preview button.nav-item[aria-current="page"]{border-color:var(--line);color:var(--ink);background:var(--active)}
+    #altiplano-admin-preview .account{margin-top:auto;justify-content:flex-start;padding:10px 5px 0;border:0;border-top:1px solid var(--line);background:transparent;border-radius:0;text-align:left;white-space:normal}
+    #altiplano-admin-preview .account span:last-child{display:grid;min-width:0}
+    #altiplano-admin-preview small{color:var(--muted);font-size:11px;font-weight:400}
+    #altiplano-admin-preview .avatar{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--green);color:var(--green-ink);font-weight:700;font-size:12px}
+    #altiplano-admin-preview .avatar.gold{background:var(--active);color:var(--ink)}
+    #altiplano-admin-preview .content{display:flex;flex-direction:column;min-width:0;flex:1}
+    #altiplano-admin-preview .top{min-height:59px;background:var(--paper);display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 25px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
+    #altiplano-admin-preview .top strong{color:var(--ink);font-weight:650}
+    #altiplano-admin-preview .auth-mark{display:inline-flex;align-items:center;gap:5px;color:var(--accent)}
+    #altiplano-admin-preview .top-account{display:none}
+    #altiplano-admin-preview .hero{position:relative;isolation:isolate;min-height:154px;display:flex;align-items:end;justify-content:space-between;gap:16px;padding:25px;background:#1b2b21;color:#fff8e8;overflow:hidden}
+    #altiplano-admin-preview .hero:after{content:"";position:absolute;inset:0 0 0 auto;width:78%;z-index:-2;background:url("../../apps/web/src/assets/altiplano.webp") 65% 50%/cover no-repeat}
+    #altiplano-admin-preview .hero:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#1b2b21 5%,#1b2b21eb 34%,#1b2b2150 78%),linear-gradient(0deg,#131d17a0,transparent 75%)}
+    #altiplano-admin-preview .hero h1{font:400 clamp(40px,5.3cqw,62px)/.94 var(--display);letter-spacing:-.025em}
+    #altiplano-admin-preview .hero h1 em{font-weight:400;color:#f4cb77}
+    #altiplano-admin-preview .hero p{font-size:13px;color:#eee7d2;margin-top:9px}
+    #altiplano-admin-preview .hero .primary{padding:11px 14px;background:#294934;border-color:#668471;flex:none}
+    #altiplano-admin-preview .body{padding:22px 25px 24px;flex:1;min-width:0}
+    #altiplano-admin-preview .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+    #altiplano-admin-preview h2{font:400 31px/1 var(--display);letter-spacing:-.025em}
+    #altiplano-admin-preview .muted{color:var(--muted);font-size:12px}
+    #altiplano-admin-preview .panel{border:1px solid var(--line);border-radius:12px;background:var(--paper);overflow:hidden}
+    #altiplano-admin-preview .filters{padding:13px;display:grid;grid-template-columns:minmax(128px,1fr) minmax(100px,.48fr) minmax(100px,.48fr);gap:9px;border-bottom:1px solid var(--line);align-items:end}
+    #altiplano-admin-preview label.field{display:grid;gap:5px;font-size:12px;font-weight:650;min-width:0}
+    #altiplano-admin-preview :is(input:not([type=checkbox]),select,textarea){width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
+    #altiplano-admin-preview input::placeholder,#altiplano-admin-preview textarea::placeholder{color:var(--muted)}
+    #altiplano-admin-preview .search-field{position:relative}
+    #altiplano-admin-preview .search-field .icon{position:absolute;top:12px;left:10px;color:var(--muted);pointer-events:none}
+    #altiplano-admin-preview .search-field input{padding-left:33px}
+    #altiplano-admin-preview table{border-collapse:collapse;width:100%;table-layout:fixed;text-align:left}
+    #altiplano-admin-preview thead{background:var(--base);color:var(--muted);font-size:11px}
+    #altiplano-admin-preview th{font-weight:600;padding:10px 12px}
+    #altiplano-admin-preview td{padding:12px;border-top:1px solid var(--line);vertical-align:middle;overflow-wrap:anywhere}
+    #altiplano-admin-preview th:first-child{width:43%}
+    #altiplano-admin-preview th:nth-child(2){width:20%}
+    #altiplano-admin-preview th:nth-child(3){width:23%}
+    #altiplano-admin-preview th:last-child{width:14%;text-align:right}
+    #altiplano-admin-preview td:last-child{text-align:right}
+    #altiplano-admin-preview .identity{display:flex;align-items:center;gap:10px;min-width:0}
+    #altiplano-admin-preview .identity-text{display:grid;min-width:0;gap:2px}
+    #altiplano-admin-preview .identity-text strong{font-size:13px;font-weight:700}
+    #altiplano-admin-preview .identity-text .secondary{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+    #altiplano-admin-preview .chip{font-size:11px;font-weight:650;display:inline-flex;align-items:center;gap:5px;line-height:1.2;white-space:normal;padding:5px 8px;border-radius:20px;background:var(--neutral);color:var(--muted)}
+    #altiplano-admin-preview .chip.admin,#altiplano-admin-preview .chip.pending{background:var(--active);color:var(--ink)}
+    #altiplano-admin-preview .chip.enabled{background:var(--green);color:var(--green-ink)}
+    #altiplano-admin-preview .chip.disabled{background:var(--red);color:var(--red-ink)}
+    #altiplano-admin-preview .chip .dot{width:6px;height:6px;background:currentColor;border-radius:50%;flex:none}
+    #altiplano-admin-preview .status-stack{display:grid;gap:4px;justify-items:start}
+    #altiplano-admin-preview .row-action{font-size:12px;padding:7px 9px;min-height:36px}
+    #altiplano-admin-preview .mobile-label{display:none}
+    #altiplano-admin-preview .pager{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);flex-wrap:wrap}
+    #altiplano-admin-preview .pager-buttons{display:flex;gap:5px}
+    #altiplano-admin-preview .pager-buttons button{min-height:34px;min-width:34px;padding:7px}
+    #altiplano-admin-preview .empty{padding:35px 15px;display:grid;justify-items:center;gap:12px;text-align:center}
+    #altiplano-admin-preview .empty h3{font:400 27px/1 var(--display)}
+    #altiplano-admin-preview .empty .icon{width:25px;height:25px;color:var(--accent)}
+    #altiplano-admin-preview .empty p{color:var(--muted);max-width:340px}
+    #altiplano-admin-preview .detail-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+    #altiplano-admin-preview .detail-top .avatar{width:49px;height:49px;font-size:16px}
+    #altiplano-admin-preview .detail-top h2{font-size:34px}
+    #altiplano-admin-preview .detail-top .status-stack{display:flex;flex-wrap:wrap}
+    #altiplano-admin-preview .back{margin-bottom:17px}
+    #altiplano-admin-preview .detail-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+    #altiplano-admin-preview .detail-card{padding:17px;border:1px solid var(--line);border-radius:12px;background:var(--paper);min-width:0;display:grid;align-content:start;gap:13px}
+    #altiplano-admin-preview .detail-card h3{font:400 25px/1 var(--display)}
+    #altiplano-admin-preview .info{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1fr);gap:10px;align-items:baseline;margin:0;font-size:12px}
+    #altiplano-admin-preview .info dt{color:var(--muted)}
+    #altiplano-admin-preview .info dd{margin:0;font-weight:650;overflow-wrap:anywhere}
+    #altiplano-admin-preview .action-row{display:grid;gap:9px;border-top:1px solid var(--line);padding-top:12px}
+    #altiplano-admin-preview .action-row p{font-size:12px;color:var(--muted)}
+    #altiplano-admin-preview .action-row button{justify-self:start}
+    #altiplano-admin-preview .notice{border-radius:8px;background:var(--active);padding:11px 12px;font-size:12px;display:flex;align-items:flex-start;gap:7px}
+    #altiplano-admin-preview .notice.error{background:var(--red);color:var(--red-ink)}
+    #altiplano-admin-preview .toast{margin:12px 25px 0;border-radius:9px;background:var(--green);color:var(--green-ink);border:1px solid var(--line);padding:10px 12px;display:flex;align-items:center;gap:8px;font-size:12px}
+    #altiplano-admin-preview .toast span{flex:1}
+    #altiplano-admin-preview .toast button{padding:4px;min-height:30px;min-width:30px;background:transparent;border:0}
+    #altiplano-admin-preview footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 25px;color:var(--muted);font-size:11px;background:var(--paper);border-top:1px solid var(--line)}
+    #altiplano-admin-preview footer span{display:inline-flex;align-items:center;gap:6px}
+    #altiplano-admin-preview footer .icon{width:14px;height:14px}
+    #altiplano-admin-preview dialog{max-width:min(490px,calc(100% - 24px));width:100%;max-height:calc(100% - 28px);overflow:auto;border:1px solid var(--line);border-radius:15px;padding:0;background:var(--paper);color:var(--ink);box-shadow:0 18px 60px #14231850}
+    #altiplano-admin-preview dialog::backdrop{background:#1520189e}
+    #altiplano-admin-preview .dialog-top{padding:20px 20px 14px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}
+    #altiplano-admin-preview .dialog-top h2{font-size:33px}
+    #altiplano-admin-preview .dialog-top p{margin-top:6px;color:var(--muted);font-size:12px}
+    #altiplano-admin-preview .dialog-close{min-width:36px;min-height:36px;padding:7px}
+    #altiplano-admin-preview .dialog-body{padding:16px 20px;display:grid;gap:13px}
+    #altiplano-admin-preview .form-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:11px}
+    #altiplano-admin-preview .form-grid .wide{grid-column:1/-1}
+    #altiplano-admin-preview .check{display:flex;gap:8px;align-items:flex-start;font-size:12px}
+    #altiplano-admin-preview .check input{flex:none;width:16px;height:16px;accent-color:var(--accent)}
+    #altiplano-admin-preview textarea{min-height:68px;resize:vertical}
+    #altiplano-admin-preview .dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:13px 20px;border-top:1px solid var(--line)}
+    @container (max-width:800px){#altiplano-admin-preview .shell{grid-template-columns:155px minmax(0,1fr)}#altiplano-admin-preview .body,#altiplano-admin-preview .top,#altiplano-admin-preview .hero,#altiplano-admin-preview footer{padding-inline:16px}#altiplano-admin-preview td,#altiplano-admin-preview th{padding-inline:9px}#altiplano-admin-preview .identity{gap:7px}#altiplano-admin-preview .identity .avatar{width:30px;height:30px;font-size:10px}#altiplano-admin-preview .toast{margin-inline:16px}}
+    @container (max-width:650px){#altiplano-admin-preview .shell{display:flex;flex-direction:column}#altiplano-admin-preview .sidebar{padding:11px;gap:11px;border-right:0;border-bottom:1px solid var(--line)}#altiplano-admin-preview .nav{display:flex;gap:3px;flex-wrap:wrap;align-items:center}#altiplano-admin-preview .nav-item{font-size:11px;padding:7px;min-height:36px}#altiplano-admin-preview .nav-heading{margin:0 4px;font-size:10px}#altiplano-admin-preview .account{display:none}#altiplano-admin-preview .top-account{display:inline-flex;min-width:40px;min-height:38px;padding:4px 8px}#altiplano-admin-preview .top{min-height:44px;padding-block:6px}#altiplano-admin-preview .hero{min-height:140px;align-items:flex-start;flex-direction:column;padding:17px}#altiplano-admin-preview .hero:after{width:100%}#altiplano-admin-preview .hero h1{font-size:43px}#altiplano-admin-preview .hero p{font-size:12px}#altiplano-admin-preview .body{padding:16px 12px}#altiplano-admin-preview .detail-grid{grid-template-columns:1fr}#altiplano-admin-preview .filters{grid-template-columns:1fr 1fr;padding:12px}#altiplano-admin-preview .filters .search{grid-column:1/-1}#altiplano-admin-preview thead{display:none}#altiplano-admin-preview table,#altiplano-admin-preview tbody{display:block}#altiplano-admin-preview tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;border-top:1px solid var(--line);padding:13px 12px}#altiplano-admin-preview tr:first-child{border-top:0}#altiplano-admin-preview td{display:block;border:0;padding:0}#altiplano-admin-preview td:first-child{grid-column:1/-1}#altiplano-admin-preview td:last-child{grid-column:1/-1;text-align:left}#altiplano-admin-preview .mobile-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px}#altiplano-admin-preview .row-action{width:100%;min-height:42px}#altiplano-admin-preview .identity .avatar{width:37px;height:37px;font-size:12px}#altiplano-admin-preview .form-grid{grid-template-columns:1fr}#altiplano-admin-preview .top .auth-mark{font-size:11px}}
+    @container(max-width:360px){#altiplano-admin-preview .hero h1{font-size:37px}#altiplano-admin-preview .nav-item{font-size:10px;gap:4px}#altiplano-admin-preview .nav-item .icon{width:14px;height:14px}#altiplano-admin-preview .dialog-body,#altiplano-admin-preview .dialog-top,#altiplano-admin-preview .dialog-actions{padding-inline:13px}}
+    @media(pointer:coarse){#altiplano-admin-preview :is(button,input,select,textarea){min-height:44px}#altiplano-admin-preview :is(input,select,textarea){font-size:16px}}
+  </style>
+
+  <div class="preview-control">
+    <span>Interactive design · sample accounts</span>
+    <label>Preview state
+      <select id="au-preview-state">
+        <option value="ready">Administrator</option>
+        <option value="loading">Loading</option>
+        <option value="unavailable">Directory unavailable</option>
+        <option value="forbidden">Employee (forbidden)</option>
+        <option value="employee">Employee workspace</option>
+        <option value="unknown">Uncertain write</option>
+        <option value="needs-review">Operation needs review</option>
+      </select>
+    </label>
+  </div>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 19 6-13 3.7 6 2.5-4L21 19Z"/><path d="m8 9 2.5 4 2.2-2"/></svg></span>Room Booking</div>
+      <nav class="nav" aria-label="Employee workspace">
+        <span class="nav-item"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/></svg>Dashboard</span>
+        <span class="nav-item"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M8 14h2m4 0h2m-8 3h2"/></svg>Availability</span>
+        <span class="nav-item"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18m5 6 2 2 5-5"/></svg>My bookings</span>
+        <span class="nav-item"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 9h18c0-1-3-2-3-9m-8 13a2 2 0 0 0 4 0"/></svg>Notifications</span>
+      </nav>
+      <nav class="nav" aria-label="Administration" id="au-admin-nav">
+        <div class="nav-heading">Administration</div>
+        <button type="button" class="nav-item cursor-interaction" aria-current="page" data-action="list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m19 0v-2a4 4 0 0 0-3-3.9"/><circle cx="9.5" cy="7" r="4"/><path d="M17 3a4 4 0 0 1 0 8"/></svg>Users &amp; roles</button>
+      </nav>
+      <button class="account cursor-interaction" type="button" data-action="account"><span class="avatar gold" id="au-account-avatar">VM</span><span><strong id="au-account-name">Valeria M.</strong><small id="au-account-role">Administrator</small></span></button>
+    </aside>
+    <div class="content">
+      <header class="top">
+        <span id="au-breadcrumb">Administration / <strong>Users</strong></span>
+        <span class="auth-mark" id="au-auth-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg>Administrator access</span>
+        <button class="top-account cursor-interaction" type="button" data-action="account" aria-label="Your account"><span id="au-mobile-avatar">VM</span></button>
+      </header>
+      <section class="hero" id="au-hero">
+        <div><h1>Users <em>&amp; roles</em></h1><p>Manage your team's accounts and access.</p></div>
+        <button type="button" class="primary cursor-interaction" data-action="create"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add user</button>
+      </section>
+      <div class="toast" id="au-toast" role="status" hidden><span id="au-toast-text"></span><button type="button" data-action="dismiss" aria-label="Dismiss message">×</button></div>
+      <main class="body" id="au-main">
+        <p class="notice" id="au-operation-notice" role="status" hidden>Operation needs review. Changes are temporarily paused. Support reference: PREVIEW-001.</p>
+        <section id="au-directory">
+          <div class="section-head"><h2>Directory</h2><span class="muted" id="au-count" aria-live="polite"></span></div>
+          <div class="panel">
+            <div class="filters">
+              <label class="field search">Search
+                <span class="search-field"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
+                <input id="au-search" type="search" placeholder="Name, username or email" autocomplete="off"></span>
+              </label>
+              <label class="field">Role<select id="au-role"><option value="all">All roles</option><option value="Employee">Employee</option><option value="Administrator">Administrator</option></select></label>
+              <label class="field">Status<select id="au-status"><option value="all">All statuses</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></label>
+            </div>
+            <table id="au-table" aria-label="User directory">
+              <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col"><span class="muted">Actions</span></th></tr></thead>
+              <tbody id="au-rows"></tbody>
+            </table>
+            <div id="au-empty" class="empty" hidden><h3>No matching users</h3><p>Try another name or remove a filter.</p><button type="button" data-action="clear">Clear filters</button></div>
+            <div class="pager"><span id="au-page-label"></span><div class="pager-buttons"><button type="button" data-action="previous" aria-label="Previous page">‹</button><button type="button" data-action="next" aria-label="Next page">›</button></div></div>
+          </div>
+        </section>
+        <section id="au-detail" hidden></section>
+        <section class="panel empty" id="au-state-panel" aria-live="polite" hidden></section>
+      </main>
+      <footer><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Bolivia time · UTC−4</span><span>Identity managed by Keycloak</span></footer>
+    </div>
+  </div>
+  <dialog id="au-dialog" aria-labelledby="au-dialog-title" aria-describedby="au-dialog-description">
+    <form id="au-form">
+      <div class="dialog-top"><div><h2 id="au-dialog-title"></h2><p id="au-dialog-description"></p></div><button class="dialog-close" type="button" data-action="close" aria-label="Close dialog">×</button></div>
+      <div class="dialog-body" id="au-dialog-body"></div>
+      <div class="dialog-body" id="au-dialog-feedback" hidden><div class="notice error" role="alert" id="au-error"></div></div>
+      <div class="dialog-actions"><button type="button" data-action="close">Cancel</button><button type="button" data-action="resolve" id="au-resolve" hidden>Check status</button><button type="submit" class="primary" id="au-confirm"></button></div>
+    </form>
+  </dialog>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('altiplano-admin-preview');
+  const el = id => root.querySelector('#au-' + id);
+  const users = [
+    {id:1, first:'Valeria', last:'Mendoza', username:'valeria.mendoza', email:'valeria.mendoza@example.test', role:'Administrator', enabled:true, verified:true, signedIn:true, adminSignedIn:true, future:1},
+    {id:2, first:'Mateo', last:'Quispe', username:'mateo.quispe', email:'mateo.quispe@example.test', role:'Administrator', enabled:true, verified:true, signedIn:true, adminSignedIn:true, future:2},
+    {id:3, first:'Camila', last:'Rojas', username:'camila.rojas', email:'camila.rojas@example.test', role:'Employee', enabled:true, verified:true, signedIn:true, future:3},
+    {id:4, first:'Diego', last:'Salazar', username:'diego.salazar', email:'diego.salazar@example.test', role:'Employee', enabled:true, verified:false, signedIn:false, future:0},
+    {id:5, first:'Lucía', last:'Vargas', username:'lucia.vargas', email:'lucia.vargas@example.test', role:'Employee', enabled:false, verified:true, signedIn:true, future:2},
+    {id:6, first:'Andrés', last:'Flores', username:'andres.flores', email:'andres.flores@example.test', role:'Employee', enabled:true, verified:true, signedIn:true, future:0}
+  ];
+  const selfId = 1;
+  const pageSize = 20;
+  let page = 1;
+  let currentId = null;
+  let dialogAction = null;
+  let opener = null;
+  let preview = 'ready';
+  let toastTimer;
+  const text = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
+  const fullName = user => user.first + ' ' + user.last;
+  const initials = user => (user.first[0] + user.last[0]).toLocaleUpperCase();
+  const activeAdmins = () => users.filter(user => user.role === 'Administrator' && user.enabled && user.verified && user.adminSignedIn).length;
+  const credentialCooldown = user => (user.credentialRequestedUntil ?? 0) > Date.now();
+  const findUser = () => users.find(user => user.id === currentId);
+  const roleChip = user => '<span class="chip ' + (user.role === 'Administrator' ? 'admin' : '') + '">' + user.role + '</span>';
+  const statusChip = user => '<span class="chip ' + (user.enabled ? 'enabled' : 'disabled') + '"><span class="dot"></span>' + (user.enabled ? 'Enabled' : 'Disabled') + '</span>';
+  const verification = user => user.verified ? 'Verified' : (user.signedIn ? 'Verification pending' : 'Setup pending');
+  const avatar = user => '<span class="avatar ' + (user.role === 'Administrator' ? 'gold' : '') + '" aria-hidden="true">' + text(initials(user)) + '</span>';
+  const button = (action, label, disabled = false, kind = '') => '<button type="button" class="cursor-interaction ' + kind + '" data-action="' + action + '"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+  const name = user => text(fullName(user)) + (user.id === selfId ? ' <small>(You)</small>' : '');
+  const setToast = message => {
+    el('toast-text').textContent = message;
+    el('toast').hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el('toast').hidden = true; }, 6500);
+  };
+  function renderList() {
+    const query = el('search').value.trim().toLocaleLowerCase();
+    const role = el('role').value;
+    const status = el('status').value;
+    const results = users.filter(user =>
+      [fullName(user), user.username, user.email].some(value => value.toLocaleLowerCase().includes(query))
+      && (role === 'all' || user.role === role)
+      && (status === 'all' || user.enabled === (status === 'enabled'))).sort((a,b) => a.username.localeCompare(b.username));
+    const pages = Math.max(1, Math.ceil(results.length / pageSize));
+    page = Math.min(page, pages);
+    const start = (page - 1) * pageSize;
+    el('rows').innerHTML = results.slice(start,start+pageSize).map(user =>
+      '<tr><td><div class="identity">' + avatar(user) + '<div class="identity-text"><strong>' + name(user) + '</strong><span class="secondary">' + text(user.email) + '</span></div></div></td>' +
+      '<td><span class="mobile-label">Role</span>' + roleChip(user) + '</td>' +
+      '<td><span class="mobile-label">Status</span><div class="status-stack">' + statusChip(user) + (user.verified ? '' : '<small>' + verification(user) + '</small>') + (user.enabled && user.role === 'Administrator' && !user.adminSignedIn ? '<small>Administrator sign-in pending</small>' : '') + '</div></td>' +
+      '<td><button class="row-action cursor-interaction" type="button" data-action="details" data-id="' + user.id + '" aria-label="View ' + text(fullName(user)) + '">Details</button></td></tr>').join('');
+    el('count').textContent = results.length + (results.length === 1 ? ' user' : ' users');
+    el('page-label').textContent = results.length ? (start + 1) + '–' + Math.min(start+pageSize,results.length) + ' of ' + results.length : '0 results';
+    el('table').hidden = !results.length;
+    el('empty').hidden = !!results.length;
+    root.querySelector('[data-action="previous"]').disabled = page <= 1;
+    root.querySelector('[data-action="next"]').disabled = page >= pages;
+  }
+  function renderDetail() {
+    const user = findUser();
+    if (!user) return;
+    const isSelf = user.id === selfId;
+    const isAdmin = user.role === 'Administrator';
+    const lastAdmin = isAdmin && user.enabled && user.verified && user.adminSignedIn && activeAdmins() <= 1;
+    const paused = preview === 'needs-review';
+    const protectedAccess = isSelf || lastAdmin || paused;
+    const cooldown = credentialCooldown(user);
+    const canPromote = !isAdmin && user.enabled && user.verified && user.signedIn && !cooldown;
+    const canEdit = !isSelf && !isAdmin && !paused;
+    const accessReason = isSelf ? (lastAdmin ? 'Your account is read-only here. You are the last usable administrator.' : 'Your account is read-only here.') : lastAdmin ? 'At least one usable administrator must remain.' : '';
+    el('detail').innerHTML =
+      '<button class="back cursor-interaction" type="button" data-action="list">← Users directory</button>' +
+      '<div class="detail-top">' + avatar(user) + '<div><h2>' + name(user) + '</h2><p class="muted">@' + text(user.username) + '</p></div><div class="status-stack">' + roleChip(user) + statusChip(user) + '</div></div>' +
+      (accessReason ? '<p class="notice">' + accessReason + '</p>' : '') + (cooldown ? '<p class="notice">A credential email was recently requested. Some actions remain unavailable until the 15-minute link expires.</p>' : '') +
+      '<div class="detail-grid"><section class="detail-card"><h3>Profile</h3><dl class="info"><dt>First name</dt><dd>' + text(user.first) + '</dd><dt>Last name</dt><dd>' + text(user.last) + '</dd><dt>Username</dt><dd>' + text(user.username) + '</dd><dt>Email</dt><dd>' + text(user.email) + '</dd><dt>Email status</dt><dd>' + verification(user) + '</dd></dl>' +
+      button('edit','Edit profile',!canEdit) + ((isSelf||isAdmin) ? '<p class="muted">Administrator profile changes are handled by identity support.</p>' : '') +
+      '<div class="action-row"><h3>Reservations</h3><dl class="info"><dt>Upcoming</dt><dd>' + user.future + '</dd></dl><p>Bookings and personal notification history are retained when access is disabled.</p></div></section>' +
+      '<section class="detail-card"><h3>Access &amp; security</h3><div class="action-row"><strong>Account status</strong><p>' + (user.enabled ? 'Disabling ends access and active sessions.' : 'Enabling lets this user sign in again.') + '</p>' + button('status', user.enabled ? 'Disable account' : 'Enable account',protectedAccess||(!user.enabled&&cooldown),user.enabled?'danger':'') + '</div>' +
+      '<div class="action-row"><strong>Application role</strong><p>' + (isAdmin ? 'Administrator access includes employee booking tools.' : 'Promotion requires a verified email and a completed sign-in.') + '</p>' + button('role',isAdmin?'Remove administrator role':'Grant administrator role',protectedAccess||(!isAdmin&&!canPromote)) + '</div>' +
+      '<div class="action-row"><strong>Password and setup</strong><p>' + (!user.enabled ? 'Enable the employee account before requesting a setup or reset email.' : isAdmin ? 'Administrator credential recovery is handled by identity support.' : user.signedIn&&!user.verified ? 'Verify the updated email through Keycloak before requesting a reset.' : 'Keycloak sends a time-limited action email to the account address.') + '</p>' +
+      button('password',user.signedIn?'Request password reset':'Resend setup email',paused||isSelf||isAdmin||!user.enabled||cooldown||(user.signedIn&&!user.verified)) + '</div></section></div>';
+  }
+  function render() {
+    const blocked = ['loading','unavailable','forbidden','employee'].includes(preview);
+    const employee = preview === 'forbidden' || preview === 'employee';
+    el('admin-nav').hidden = employee;
+    el('account-role').textContent = employee ? 'Employee' : 'Administrator';
+    el('account-name').textContent = employee ? 'Camila R.' : 'Valeria M.';
+    el('account-avatar').textContent = employee ? 'CR' : 'VM';
+    el('mobile-avatar').textContent = employee ? 'CR' : 'VM';
+    el('auth-mark').hidden = employee;
+    el('hero').hidden = blocked || !!currentId;
+    el('operation-notice').hidden = preview !== 'needs-review';
+    el('hero').querySelector('button').disabled = preview === 'needs-review';
+    el('directory').hidden = blocked || !!currentId;
+    el('detail').hidden = blocked || !currentId;
+    el('state-panel').hidden = !blocked;
+    el('breadcrumb').innerHTML = employee ? 'Workspace / <strong>' + (preview === 'forbidden' ? 'Access denied' : 'Dashboard') + '</strong>' : (currentId ? 'Administration / Users / <strong>User details</strong>' : 'Administration / <strong>Users</strong>');
+    if (blocked) {
+      const states = {
+        loading: ['Loading users…','The directory is being retrieved from Keycloak.',''],
+        unavailable: ['Directory unavailable','We could not retrieve the current accounts. Please try again.',button('retry','Retry')],
+        forbidden: ['Administration is restricted','You need administrator access to manage user accounts.',button('employee','Return to workspace')],
+        employee: ['Your workspace','Open your personal reservations, availability or notifications from the employee workspace.','']
+      };
+      const state = states[preview];
+      el('state-panel').innerHTML = '<h3>' + state[0] + '</h3><p>' + state[1] + '</p>' + state[2];
+      return;
+    }
+    if (currentId) renderDetail();
+    else renderList();
+  }
+  const field = (label, key, value='', type='text', extra='') => '<label class="field">' + label + '<input type="' + type + '" name="' + key + '" value="' + text(value) + '" required ' + extra + '></label>';
+  const reasonField = '<label class="field">Reason<textarea name="reason" required minlength="5" maxlength="200" placeholder="Explain the change (avoid sensitive information)"></textarea></label>';
+  function openDialog(action, trigger) {
+    const user = findUser();
+    dialogAction = action;
+    opener = trigger;
+    el('dialog-feedback').hidden = true;
+    el('confirm').hidden = false;
+    el('confirm').disabled = false;
+    el('confirm').className = 'primary';
+    el('resolve').hidden = true;
+    let title, description, content, confirm;
+    if (action === 'create') {
+      title = 'Add employee';
+      description = 'Create an account and request a Keycloak setup email.';
+      content = '<div class="form-grid">' + field('First name','first','','text','maxlength="80" autocomplete="given-name"') + field('Last name','last','','text','maxlength="80" autocomplete="family-name"') + '<div class="wide">' + field('Username','username','','text','minlength="3" maxlength="80" pattern="[a-zA-Z0-9._\\-]+" autocomplete="off"') + '</div><div class="wide">' + field('Work email','email','','email','maxlength="254" autocomplete="email"') + '</div></div><div class="notice">New accounts start with the Employee role. Administrator access is granted separately after setup.</div>';
+      confirm = 'Create employee';
+    } else if (action === 'account') {
+      title = 'Your account';
+      description = 'Signed in with Keycloak.';
+      const accountUser = ['forbidden','employee'].includes(preview) ? users[2] : users[0];
+      content = '<div class="identity">' + avatar(accountUser) + '<div><strong>' + text(fullName(accountUser)) + ' (You)</strong><p class="muted">' + accountUser.role + '</p></div></div><p class="muted">Your profile and credential recovery are handled by identity support.</p>';
+      confirm = 'Close';
+    } else if (action === 'edit') {
+      title = 'Edit profile';
+      description = fullName(user);
+      content = '<div class="form-grid">' + field('First name','first',user.first,'text','maxlength="80"') + field('Last name','last',user.last,'text','maxlength="80"') +
+      '<div class="wide">' + field('Work email','email',user.email,'email',user.signedIn&&!credentialCooldown(user)?'maxlength="254"':'maxlength="254" readonly') + '</div></div>' +
+      (!user.signedIn || credentialCooldown(user) ? '<p class="muted">' + (!user.signedIn ? 'For pending setup address corrections, contact identity support.' : 'The address may be edited after the previous credential link expires.') + '</p>' : '<div id="au-email-change" hidden><div class="notice">Changing email ends active sessions. The employee must verify the new address using existing credentials before password reset or promotion.</div><div style="margin-top:10px">' + reasonField + '</div><label class="check"><input type="checkbox" name="acknowledge">I confirm this email change.</label></div>');
+      confirm = 'Save changes';
+    } else if (action === 'status') {
+      title = user.enabled ? 'Disable account?' : 'Enable account?';
+      description = fullName(user);
+      content = '<p>' + (user.enabled ? 'This user will be signed out and unable to make new reservations.' : 'This user can sign in again and access the workspace.') + '</p>' +
+      '<div class="notice">' + user.future + ' upcoming ' + (user.future === 1 ? 'reservation remains' : 'reservations remain') + '. Booking and notification history is retained.</div>' + reasonField;
+      confirm = user.enabled ? 'Disable account' : 'Enable account';
+      if (user.enabled) el('confirm').className = 'danger';
+    } else if (action === 'role') {
+      const promote = user.role !== 'Administrator';
+      title = promote ? 'Grant administrator access?' : 'Remove administrator access?';
+      description = fullName(user);
+      content = '<p>' + (promote ? 'This employee will be able to manage other user accounts and application roles.' : 'This administrator will lose user management permissions and retain employee booking access.') + '</p><div class="notice">Active sessions are revoked. The user must sign in again for their new access.</div>' + reasonField;
+      confirm = promote ? 'Grant administrator role' : 'Remove administrator role';
+      if (!promote) el('confirm').className = 'danger';
+    } else {
+      title = user.signedIn ? 'Request password reset?' : 'Resend setup email?';
+      description = fullName(user);
+      content = '<p>Request a 15-minute Keycloak action email for <strong>' + text(user.email) + '</strong>.</p><div class="notice">The email contains a time-limited Keycloak link. Another request is available after it expires.</div>' + reasonField;
+      confirm = user.signedIn ? 'Request reset email' : 'Request setup email';
+    }
+    el('dialog-title').textContent = title;
+    el('dialog-description').textContent = description;
+    el('dialog-body').innerHTML = content;
+    el('confirm').textContent = confirm;
+    if (action === 'edit' && user.signedIn && !credentialCooldown(user)) {
+      const input = el('form').elements.email;
+      const updateEmail = () => {
+        const changed = input.value.trim().toLowerCase() !== user.email.toLowerCase();
+        el('email-change').hidden = !changed;
+        for (const control of el('email-change').querySelectorAll('input,textarea')) {
+          control.disabled = !changed;
+          control.required = changed;
+        }
+      };
+      input.addEventListener('input',updateEmail);
+      updateEmail();
+    }
+    el('dialog').showModal();
+  }
+  function error(message) {
+    el('error').textContent = message;
+    el('dialog-feedback').hidden = false;
+  }
+  function closeDialog() { el('dialog').close(); }
+  el('dialog').addEventListener('close',() => { if (el('dialog').open) return; if(opener?.isConnected) opener.focus(); dialogAction = null; });
+  el('form').addEventListener('submit', event => {
+    event.preventDefault();
+    const user = findUser();
+    const action = dialogAction;
+    if (action === 'account') { closeDialog(); return; }
+    if (!el('form').reportValidity()) return;
+    const values = Object.fromEntries(new FormData(el('form')));
+    Object.keys(values).forEach(key => values[key] = values[key].trim());
+    if (values.reason !== undefined && values.reason.length < 5) { error('Enter a reason of at least 5 characters.'); return; }
+    if ((action === 'create' || action === 'edit') && (!values.first || !values.last)) { error('Enter both first and last name.'); return; }
+    if (action === 'create' && values.username.length < 3) { error('Enter a username of at least 3 characters.'); return; }
+    if (action === 'create' && users.some(other => other.username.toLowerCase() === values.username.toLowerCase())) { error('This username is already in use.'); return; }
+    if ((action === 'create' || action === 'edit') && users.some(other => (action === 'create' || other.id !== currentId) && other.email.toLowerCase() === values.email.toLowerCase())) { error('This email address is already in use.'); return; }
+    if (action === 'status' || action === 'role') {
+      if (user.id === selfId || (user.role === 'Administrator' && user.enabled && user.adminSignedIn && activeAdmins() <= 1)) { error('At least one usable administrator must remain.'); return; }
+    }
+    if (preview === 'unknown') {
+      error('The result could not be confirmed. Check the operation status and refresh the directory before taking another action.');
+      el('confirm').disabled = true;
+      el('resolve').hidden = false;
+      return;
+    }
+    let message;
+    if (action === 'create') {
+      users.push({id:Math.max(...users.map(item => item.id))+1,first:values.first,last:values.last,username:values.username.toLowerCase(),email:values.email,role:'Employee',enabled:true,verified:false,signedIn:false,future:0,credentialRequestedUntil:Date.now()+15*60*1000});
+      message = 'Employee created. Setup email requested.';
+      currentId = null;
+      clearFilters();
+    } else if (action === 'edit') {
+      user.first = values.first; user.last = values.last;
+      if (user.email.toLowerCase() !== values.email.toLowerCase()) {user.email=values.email;user.verified=false;message='Profile updated. New email verification required.';}
+      else message = 'Profile updated.';
+    } else if (action === 'status') {
+      user.enabled = !user.enabled;
+      user.adminSignedIn = false;
+      message = user.enabled ? 'Account enabled.' : 'Account disabled. Sessions revoked.';
+    } else if (action === 'role') {
+      user.role = user.role === 'Administrator' ? 'Employee' : 'Administrator';
+      user.adminSignedIn = false;
+      message = 'Role updated. Sessions revoked.';
+    } else {
+      user.credentialRequestedUntil = Date.now()+15*60*1000;
+      message = user.signedIn ? 'Reset email requested.' : 'Setup email requested.';
+    }
+    closeDialog();
+    render();
+    setToast(message);
+    if (currentId) root.querySelector('[data-action="list"]').focus();
+  });
+  function clearFilters() {
+    el('search').value='';el('role').value='all';el('status').value='all';page=1;
+  }
+  el('preview-state').addEventListener('change',() => {
+    preview=el('preview-state').value;currentId=null;el('toast').hidden=true;render();
+  });
+  for (const control of [el('search'),el('role'),el('status')]) control.addEventListener(control===el('search')?'input':'change',()=>{page=1;renderList();});
+  root.addEventListener('click',event => {
+    const trigger = event.target.closest('button[data-action]');
+    if (!trigger || trigger.disabled) return;
+    const action = trigger.dataset.action;
+    if (action === 'details') {currentId=Number(trigger.dataset.id);render();el('detail').querySelector('button').focus();}
+    else if (action === 'list') {currentId=null;render();}
+    else if (action === 'clear') {clearFilters();renderList();el('search').focus();}
+    else if (action === 'previous' || action === 'next') {page+=action==='next'?1:-1;renderList();}
+    else if (action === 'dismiss') {el('toast').hidden=true;}
+    else if (action === 'close') closeDialog();
+    else if (action === 'retry' || action === 'employee' || action === 'resolve') {
+      if (action==='resolve') closeDialog();
+      preview=action==='employee'?'employee':action==='resolve'?'needs-review':'ready';el('preview-state').value=preview;currentId=null;render();
+    }
+    else openDialog(action,trigger);
+  });
+  render();
+})();
+</script>
+</body>
+</html>
