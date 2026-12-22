@@ -1,6 +1,6 @@
 import { applyDecorators } from '@nestjs/common'
-import { ApiBadRequestResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiUnauthorizedResponse } from '@nestjs/swagger'
-import { jsonError, unauthorizedSession } from '../auth/auth-openapi'
+import { ApiBadRequestResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiUnauthorizedResponse, ApiServiceUnavailableResponse } from '@nestjs/swagger'
+import { jsonError, unauthorizedSession, identityUnavailableResponse } from '../auth/auth-openapi'
 import { INVALID_DATE, OFFICE_TIME_ZONE, OPENING_HOURS, ROOM_NOT_FOUND } from './availability'
 
 const time = { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
@@ -29,6 +29,7 @@ export function ApiRoomsList() {
       },
     }),
     ApiUnauthorizedResponse(unauthorizedSession),
+    ApiServiceUnavailableResponse(identityUnavailableResponse),
   )
 }
 
@@ -94,6 +95,7 @@ export function ApiRoomAvailability() {
     }),
     ApiBadRequestResponse({ description: 'Missing or invalid date.', ...jsonError(400, INVALID_DATE, 'Bad Request') }),
     ApiUnauthorizedResponse(unauthorizedSession),
+    ApiServiceUnavailableResponse(identityUnavailableResponse),
     ApiNotFoundResponse({ description: 'The room does not exist.', ...jsonError(404, ROOM_NOT_FOUND, 'Not Found') }),
   )
 }

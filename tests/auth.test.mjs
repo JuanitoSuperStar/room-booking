@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
+import { request as httpRequest } from 'node:http'
 import { test } from 'node:test'
 import pg from 'pg'
 import { keycloakLoginAction } from './keycloak-login-form.mjs'
@@ -8,6 +9,7 @@ const origin = `http://localhost:${process.env.APP_PORT ?? 3000}`
 const keycloak = `http://localhost:${process.env.KEYCLOAK_PORT ?? 8080}`
 const issuer = `${keycloak}/realms/room-booking`
 const cookieName = 'room_booking.sid'
+const adminAccess = `${origin}/api/admin/access`
 const accounts = [
   ['employee-one', process.env.KEYCLOAK_EMPLOYEE_ONE_PASSWORD ?? 'employee_one_dev'],
   ['employee-two', process.env.KEYCLOAK_EMPLOYEE_TWO_PASSWORD ?? 'employee_two_dev'],
@@ -54,6 +56,27 @@ function me(client) {
   return client.visit(`${origin}/api/auth/me`)
 }
 
+async function malformedAdminRequest(client) {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest(adminAccess, {
+      method: 'GET', headers: {
+        Cookie: `${cookieName}=${client.cookie(cookieName)}`,
+        'Content-Type': 'application/json', 'Content-Length': '1',
+      },
+    }, res => {
+      let data = ''
+      res.setEncoding('utf8')
+      res.on('data', chunk => { data += chunk })
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, cache: res.headers['cache-control'], body: JSON.parse(data) }) }
+        catch (error) { reject(error) }
+      })
+    })
+    outgoing.on('error', reject)
+    outgoing.end('{')
+  })
+}
+
 async function startLogin(client) {
   const start = await client.visit(`${origin}/api/auth/login`, {
     method: 'POST', headers: { Origin: origin },
@@ -63,6 +86,7 @@ async function startLogin(client) {
   const url = redirect(start, origin)
   assert.equal(url.origin, keycloak)
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
+  assert.equal(url.searchParams.get('max_age'), '0')
   assert.ok(url.searchParams.get('state'))
   assert.ok(url.searchParams.get('nonce'))
   const login = await client.visit(url)
@@ -90,11 +114,81 @@ async function signIn(client, username, password) {
   assert.equal(redirect(signedIn, origin).href, origin + '/')
   assert.notEqual(client.cookie(cookieName), before, 'Sign-in rotates the session cookie')
   assert.equal((await client.visit(callback)).status, 400, 'A callback can only be used once')
-  const profile = await me(client)
-  assert.equal(profile.status, 200)
-  const { employeeId } = await profile.json()
-  assert.match(employeeId, /^[a-f\d-]{36}$/i)
+  const { employeeId } = await assertProfile(client, false)
   return employeeId
+}
+
+async function assertProfile(client, administrator, displayName) {
+  const response = await me(client)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const profile = await response.json()
+  assert.match(profile.employeeId, /^[a-f\d-]{36}$/i)
+  assert.equal(typeof profile.displayName, 'string')
+  assert.ok(profile.displayName.trim())
+  if (displayName) assert.equal(profile.displayName, displayName)
+  assert.deepEqual(profile.roles, administrator ? ['employee', 'administrator'] : ['employee'])
+  assert.deepEqual(profile.permissions, administrator ? ['users:read', 'users:manage'] : [])
+  return profile
+}
+
+// A browser begins with the ordinary employee flow. Only after the app has
+// confirmed the administrator role does it ask Keycloak for essential ACR 2.
+async function signInAdministrator(client, username, password, label) {
+  const action = await startLogin(client)
+  const before = client.cookie(cookieName)
+  const initialCallback = redirect(await submit(client, action, username, password), keycloak)
+  assert.equal(initialCallback.origin + initialCallback.pathname, `${origin}/api/auth/callback`)
+  const stepUp = await client.visit(initialCallback)
+  assert.equal(stepUp.status, 303)
+  const stepUpUrl = redirect(stepUp, origin)
+  assert.equal(stepUpUrl.origin, keycloak)
+  assert.equal(stepUpUrl.searchParams.get('max_age'), '0')
+  assert.deepEqual(JSON.parse(stepUpUrl.searchParams.get('claims')), {
+    id_token: { acr: { essential: true, values: ['2'] } },
+  })
+  assert.equal((await me(client)).status, 401, 'Password alone cannot create an administrator session')
+  assert.equal((await client.visit(adminAccess)).status, 401)
+
+  const login = await keycloakLoginAction(await client.visit(stepUpUrl), issuer)
+  let enrollment = await submit(client, login, username, password)
+  // Keycloak may redirect to the required-action URL before presenting the form.
+  for (let i = 0; i < 4 && [302, 303].includes(enrollment.status); i++) {
+    const next = redirect(enrollment, keycloak)
+    assert.equal(next.origin, keycloak, 'Administrator verification must remain with Keycloak')
+    enrollment = await client.visit(next)
+  }
+  assert.equal(enrollment.status, 200)
+  const html = await enrollment.text()
+  const form = html.match(/<form\b[^>]*\bid="kc-totp-settings-form"[^>]*>/i)?.[0]
+  const target = form?.match(/\baction="([^"]+)"/i)?.[1]
+  const secretInput = html.match(/<input\b[^>]*\bname="totpSecret"[^>]*>/i)?.[0]
+  const secret = secretInput?.match(/\bvalue="([^"]+)"/i)?.[1]
+  assert.ok(target && secret, 'Keycloak must present the OTP enrollment form')
+  const otpAction = new URL(target.replaceAll('&amp;', '&'), keycloak)
+  assert.equal(otpAction.origin, keycloak)
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
+  const hash = createHmac('sha1', Buffer.from(secret, 'ascii')).update(counter).digest()
+  const offset = hash.at(-1) & 15
+  const totp = ((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).toString().padStart(6, '0')
+  let completion = await client.visit(otpAction, {
+    method: 'POST', headers: { Origin: keycloak },
+    body: new URLSearchParams({ totp, totpSecret: secret, userLabel: label }),
+  })
+  let callback = redirect(completion, keycloak)
+  for (let i = 0; i < 4 && callback.origin === keycloak; i++) {
+    completion = await client.visit(callback)
+    callback = redirect(completion, keycloak)
+  }
+  assert.equal(callback.origin + callback.pathname, `${origin}/api/auth/callback`)
+  assert.equal((await request(callback)).status, 400)
+  const signedIn = await client.visit(callback)
+  assert.equal(signedIn.status, 302, 'Keycloak OTP must complete administrator authentication')
+  assert.equal(redirect(signedIn, origin).href, origin + '/')
+  assert.notEqual(client.cookie(cookieName), before)
+  assert.equal((await client.visit(callback)).status, 400)
+  return assertProfile(client, true)
 }
 
 async function signOut(client) {
@@ -118,7 +212,7 @@ async function signOut(client) {
   assert.equal(redirect(await client.visit(endSession), keycloak).href, origin + '/')
 }
 
-async function makeUnprivilegedUser() {
+async function adminToken() {
   const creds = await request(`${keycloak}/realms/master/protocol/openid-connect/token`, {
     method: 'POST',
     body: new URLSearchParams({
@@ -130,12 +224,41 @@ async function makeUnprivilegedUser() {
   })
   assert.equal(creds.status, 200)
   const { access_token: token } = await creds.json()
-  const endpoint = `${keycloak}/admin/realms/room-booking/users`
-  const username = `no-access-${randomUUID()}`
+  return token
+}
+
+async function adminRequest(path, options = {}) {
+  const token = await adminToken()
+  return request(`${keycloak}/admin/realms/room-booking${path}`, {
+    ...options, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...options.headers },
+  })
+}
+
+async function appClient() {
+  const result = await adminRequest('/clients?clientId=room-booking-app')
+  assert.equal(result.status, 200)
+  const client = (await result.json()).find(item => item.clientId === 'room-booking-app')
+  assert.ok(client)
+  return client
+}
+
+async function changeRoles(subject, names, method = 'POST') {
+  const client = await appClient()
+  const rolesResponse = await adminRequest(`/clients/${client.id}/roles`)
+  assert.equal(rolesResponse.status, 200)
+  const roles = (await rolesResponse.json()).filter(role => names.includes(role.name))
+  assert.equal(roles.length, names.length)
+  const response = await adminRequest(`/users/${subject}/role-mappings/clients/${client.id}`, {
+    method, body: JSON.stringify(roles),
+  })
+  assert.equal(response.status, 204)
+}
+
+async function makeUnprivilegedUser(roles = []) {
+  const username = `session-test-${randomUUID()}`
   const password = randomUUID()
-  const response = await request(endpoint, {
+  const response = await adminRequest('/users', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       username, enabled: true, firstName: 'Test', lastName: 'Employee',
       email: `${username}@example.test`, emailVerified: true,
@@ -143,13 +266,21 @@ async function makeUnprivilegedUser() {
     }),
   })
   assert.equal(response.status, 201)
-  const user = new URL(response.headers.get('location'), endpoint)
+  const subject = new URL(response.headers.get('location'), keycloak).pathname.split('/').at(-1)
+  if (roles.length) {
+    try {
+      await changeRoles(subject, roles)
+    } catch (error) {
+      await adminRequest(`/users/${subject}`, { method: 'DELETE' })
+      throw error
+    }
+  }
   return {
     username,
     password,
-    subject: user.pathname.split('/').at(-1),
+    subject,
     async remove() {
-      const response = await request(user, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+      const response = await adminRequest(`/users/${subject}`, { method: 'DELETE' })
       assert.equal(response.status, 204)
     },
   }
@@ -158,7 +289,16 @@ async function makeUnprivilegedUser() {
 test('AC-01 signs both employees in and out and reuses distinct local identities', async () => {
   const client = browser()
   assert.equal((await me(client)).status, 401)
+  assert.equal((await client.visit(adminAccess)).status, 401)
   const employeeOne = await signIn(client, ...accounts[0])
+  await assertProfile(client, false, 'Demo Employee One')
+  const forbidden = await client.visit(adminAccess)
+  assert.equal(forbidden.status, 403)
+  assert.equal(forbidden.headers.get('cache-control'), 'no-store')
+  assert.equal((await forbidden.json()).code, 'ADMIN_REQUIRED')
+  assert.deepEqual(await malformedAdminRequest(client), {
+    status: 403, cache: 'no-store', body: { code: 'ADMIN_REQUIRED', message: 'Administrator access is required.' },
+  })
   const repeat = await client.visit(`${origin}/api/auth/login`, { method: 'POST', headers: { Origin: origin } })
   assert.equal(repeat.status, 303)
   assert.equal(redirect(repeat, origin).href, origin + '/')
@@ -168,6 +308,229 @@ test('AC-01 signs both employees in and out and reuses distinct local identities
   await signOut(client)
   assert.equal(await signIn(client, ...accounts[0]), employeeOne)
   await signOut(client)
+})
+
+async function credentials(subject) {
+  const result = await adminRequest(`/users/${subject}/credentials`)
+  assert.equal(result.status, 200)
+  return result.json()
+}
+
+async function cleanFixtureIdentity(subject) {
+  const database = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432),
+    database: 'room_booking', user: 'room_booking',
+    password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await database.connect()
+  try {
+    await database.query(`
+      DELETE FROM app_sessions WHERE sess->>'employeeId' IN (
+        SELECT id::text FROM employees WHERE oidc_issuer = $1 AND oidc_subject = $2
+      )`, [issuer, subject])
+    await database.query('DELETE FROM employees WHERE oidc_issuer = $1 AND oidc_subject = $2', [issuer, subject])
+  } finally {
+    await database.end()
+  }
+}
+
+async function disposableUser(t, roles) {
+  const user = await makeUnprivilegedUser(roles)
+  t.after(async () => {
+    try { await user.remove() } finally { await cleanFixtureIdentity(user.subject) }
+  })
+  return user
+}
+
+test('administrator sign-in requires Keycloak OTP and grants the protected access profile', async t => {
+  const result = await adminRequest('/users?username=office-admin&exact=true')
+  assert.equal(result.status, 200)
+  const office = (await result.json()).find(user => user.username === 'office-admin')
+  assert.ok(office, 'Development setup must provision the office administrator')
+  const entries = await credentials(office.id)
+  let user = { username: office.username, password: process.env.KEYCLOAK_OFFICE_ADMIN_PASSWORD ?? 'office_admin_dev', subject: office.id }
+  if (entries.some(entry => entry.type === 'otp')) {
+    // A previous authenticator may belong to the developer. Enroll a disposable
+    // administrator instead of changing or removing that existing credential.
+    user = await disposableUser(t, ['employee', 'administrator'])
+  }
+  const label = `session-test-${randomUUID()}`
+  if (user.subject === office.id) {
+    t.after(async () => {
+      const enrolled = (await credentials(office.id)).filter(item => item.type === 'otp' && item.userLabel === label)
+      for (const credential of enrolled) {
+        assert.equal((await adminRequest(`/users/${office.id}/credentials/${credential.id}`, { method: 'DELETE' })).status, 204)
+      }
+    })
+  }
+  const client = browser()
+  const profile = await signInAdministrator(client, user.username, user.password, label)
+  if (user.subject === office.id) assert.equal(profile.displayName, 'Office Administrator')
+  const access = await client.visit(adminAccess)
+  assert.equal(access.status, 200)
+  assert.equal(access.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await access.json(), profile)
+  const invalid = await client.visit(adminAccess + '?extra=true')
+  assert.equal(invalid.status, 400)
+  assert.equal((await invalid.json()).code, 'INVALID_REQUEST')
+  assert.deepEqual(await malformedAdminRequest(client), {
+    status: 400, cache: 'no-store', body: { code: 'INVALID_REQUEST', message: 'The administration request is invalid.' },
+  })
+  await signOut(client)
+})
+
+test('role removal, account disable and provider logout invalidate old local cookies', async t => {
+  const roleUser = await disposableUser(t, ['employee'])
+  const roleClients = [browser(), browser()]
+  for (const client of roleClients) await signIn(client, roleUser.username, roleUser.password)
+  const roleCookies = roleClients.map(client => client.cookie(cookieName))
+  await changeRoles(roleUser.subject, ['employee'], 'DELETE')
+
+  async function assertRevoked(cookie) {
+    const paths = ['/api/auth/me', '/api/rooms', '/api/bookings', '/api/notifications', '/api/admin/access']
+    const responses = await Promise.all(paths.map(path => request(origin + path, {
+      headers: { Cookie: `${cookieName}=${cookie}` },
+    })))
+    assert.ok(responses.every(response => response.status === 401), 'A revoked cookie cannot access any protected API')
+  }
+
+  await Promise.all(roleCookies.map(assertRevoked))
+  for (const client of roleClients) assert.equal((await me(client)).status, 401)
+
+  const disabledUser = await disposableUser(t, ['employee'])
+  const disabledClient = browser()
+  await signIn(disabledClient, disabledUser.username, disabledUser.password)
+  const disabledCookie = disabledClient.cookie(cookieName)
+  assert.equal((await adminRequest(`/users/${disabledUser.subject}`, {
+    method: 'PUT', body: JSON.stringify({ enabled: false }),
+  })).status, 204)
+  await assertRevoked(disabledCookie)
+
+  const logoutUser = await disposableUser(t, ['employee'])
+  const logoutClient = browser()
+  const localId = await signIn(logoutClient, logoutUser.username, logoutUser.password)
+  const oldCookie = logoutClient.cookie(cookieName)
+  assert.equal((await adminRequest(`/users/${logoutUser.subject}/logout`, { method: 'POST' })).status, 204)
+  await assertRevoked(oldCookie)
+  assert.equal(await signIn(browser(), logoutUser.username, logoutUser.password), localId,
+    'A fresh login preserves the stable employee identity after provider logout')
+  await assertRevoked(oldCookie)
+})
+
+test('promotion and demotion revoke existing sessions without changing the employee identity', async t => {
+  const user = await disposableUser(t, ['employee'])
+  const employee = browser()
+  const localId = await signIn(employee, user.username, user.password)
+  const employeeCookie = employee.cookie(cookieName)
+  await changeRoles(user.subject, ['administrator'])
+  assert.equal((await employee.visit(adminAccess)).status, 401, 'An employee cookie cannot inherit new administrator powers')
+  assert.equal((await me(employee)).status, 401)
+  // The signed auth_time is second-granular, so the subsequent login must be
+  // later than the just-reconciled access transition rather than in its second.
+  await new Promise(resolve => setTimeout(resolve, 1100))
+  const administrator = browser()
+  const profile = await signInAdministrator(administrator, user.username, user.password, `session-test-${randomUUID()}`)
+  assert.equal(profile.employeeId, localId)
+  const adminCookie = administrator.cookie(cookieName)
+  await changeRoles(user.subject, ['administrator'], 'DELETE')
+  assert.equal((await administrator.visit(adminAccess)).status, 401, 'Demotion invalidates the old privileged session')
+  for (const cookie of [employeeCookie, adminCookie]) {
+    assert.equal((await request(`${origin}/api/auth/me`, { headers: { Cookie: `${cookieName}=${cookie}` } })).status, 401)
+  }
+})
+
+test('an authorization attempt begun before a role transition cannot establish a newer session', async t => {
+  const user = await disposableUser(t, ['employee'])
+  const employee = browser()
+  await signIn(employee, user.username, user.password)
+  const delayed = browser()
+  const action = await startLogin(delayed)
+  const callback = redirect(await submit(delayed, action, user.username, user.password), keycloak)
+  await changeRoles(user.subject, ['administrator'])
+  assert.equal((await me(employee)).status, 401)
+  assert.equal((await delayed.visit(callback)).status, 401)
+  assert.equal((await me(delayed)).status, 401)
+})
+
+test('an inherited administrator mapping does not grant application administration', async t => {
+  const user = await disposableUser(t, ['employee'])
+  const employee = browser()
+  await signIn(employee, user.username, user.password)
+  const group = await adminRequest('/groups', { method: 'POST', body: JSON.stringify({ name: `session-test-${randomUUID()}` }) })
+  assert.equal(group.status, 201)
+  const groupId = new URL(group.headers.get('location'), keycloak).pathname.split('/').at(-1)
+  t.after(async () => { assert.equal((await adminRequest(`/groups/${groupId}`, { method: 'DELETE' })).status, 204) })
+  const client = await appClient()
+  const role = await adminRequest(`/clients/${client.id}/roles/administrator`)
+  assert.equal(role.status, 200)
+  assert.equal((await adminRequest(`/groups/${groupId}/role-mappings/clients/${client.id}`, {
+    method: 'POST', body: JSON.stringify([await role.json()]),
+  })).status, 204)
+  assert.equal((await adminRequest(`/users/${user.subject}/groups/${groupId}`, { method: 'PUT' })).status, 204)
+  assert.equal((await employee.visit(adminAccess)).status, 401, 'Inherited role drift revokes the old employee session')
+  const inherited = browser()
+  const action = await startLogin(inherited)
+  const callback = redirect(await submit(inherited, action, user.username, user.password), keycloak)
+  assert.equal((await inherited.visit(callback)).status, 401)
+  assert.equal((await me(inherited)).status, 401)
+})
+
+test('pending sessions are unusable and revocation wins against a waiting booking write', async t => {
+  const user = await disposableUser(t, ['employee'])
+  let client = browser()
+  const employeeId = await signIn(client, user.username, user.password)
+  const database = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432),
+    database: 'room_booking', user: 'room_booking',
+    password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await database.connect()
+  let pending
+  try {
+    await database.query(`UPDATE app_sessions SET sess = jsonb_set(sess::jsonb, '{verified}', 'false'::jsonb)::json
+      WHERE sess->>'employeeId' = $1`, [employeeId])
+    assert.equal((await me(client)).status, 401, 'A saved but unfinished callback never authorizes access')
+    client = browser()
+    assert.equal(await signIn(client, user.username, user.password), employeeId)
+
+    const monday = new Date()
+    monday.setUTCDate(monday.getUTCDate() + 7)
+    while (monday.getUTCDay() !== 1) monday.setUTCDate(monday.getUTCDate() + 1)
+    const cookie = client.cookie(cookieName)
+    await database.query('BEGIN')
+    await database.query('SELECT id FROM employees WHERE id = $1 FOR UPDATE', [employeeId])
+    pending = request(`${origin}/api/bookings`, {
+      method: 'POST', headers: { Cookie: `${cookieName}=${cookie}`, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: 'room-andes', date: monday.toISOString().slice(0, 10), startTime: '08:00', durationMinutes: 30 }),
+    })
+    const deadline = performance.now() + 5000
+    let waiting = false
+    while (performance.now() < deadline) {
+      await database.query('SELECT pg_stat_clear_snapshot()')
+      const { rows } = await database.query(`SELECT EXISTS (
+        SELECT FROM pg_stat_activity WHERE usename = 'room_booking_app'
+          AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+      ) AS waiting`)
+      if (rows[0].waiting) { waiting = true; break }
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    assert.ok(waiting, 'The protected booking transaction must wait for the employee access lock')
+    await database.query(`UPDATE employees SET access_generation = access_generation + 1,
+      access_changed_at = clock_timestamp(), access_blocked = true WHERE id = $1`, [employeeId])
+    await database.query("DELETE FROM app_sessions WHERE sess->>'employeeId' = $1", [employeeId])
+    await database.query('COMMIT')
+    const result = await pending
+    assert.equal(result.status, 401)
+    assert.equal((await result.json()).code, 'AUTHENTICATION_REQUIRED')
+    const { rows } = await database.query('SELECT id FROM bookings WHERE employee_id = $1', [employeeId])
+    assert.deepEqual(rows, [], 'A stale generation cannot commit a booking or its notification')
+    assert.equal((await me(client)).status, 401)
+  } finally {
+    await database.query('ROLLBACK')
+    if (pending) await pending.catch(() => {})
+    await database.query('DELETE FROM bookings WHERE employee_id = $1', [employeeId])
+    await database.end()
+  }
 })
 
 test('invalid credentials and users without the employee role cannot access the app', async (t) => {
@@ -191,6 +554,15 @@ test('invalid credentials and users without the employee role cannot access the 
   assert.equal(deniedBooking.status, 401)
   assert.equal((await deniedBooking.json()).code, 'AUTHENTICATION_REQUIRED')
 
+  const administratorOnly = await makeUnprivilegedUser(['administrator'])
+  t.after(() => administratorOnly.remove())
+  const administratorClient = browser()
+  const administratorAction = await startLogin(administratorClient)
+  const administratorCallback = redirect(await submit(administratorClient, administratorAction,
+    administratorOnly.username, administratorOnly.password), keycloak)
+  assert.equal((await administratorClient.visit(administratorCallback)).status, 403)
+  assert.equal((await me(administratorClient)).status, 401)
+
   const database = new pg.Client({
     host: '127.0.0.1',
     port: Number(process.env.POSTGRES_PORT ?? 5432),
@@ -201,8 +573,8 @@ test('invalid credentials and users without the employee role cannot access the 
   await database.connect()
   try {
     const { rows } = await database.query(
-      'SELECT id FROM employees WHERE oidc_issuer = $1 AND oidc_subject = $2',
-      [issuer, noRole.subject],
+      'SELECT id FROM employees WHERE oidc_issuer = $1 AND oidc_subject = ANY($2::text[])',
+      [issuer, [noRole.subject, administratorOnly.subject]],
     )
     assert.deepEqual(rows, [], 'A denied account cannot create an employee')
   } finally {

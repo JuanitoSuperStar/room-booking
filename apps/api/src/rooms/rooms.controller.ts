@@ -1,7 +1,9 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common'
+import { Controller, Get, Param, Query, Req, UnauthorizedException, UseGuards } from '@nestjs/common'
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
+import type { Request } from 'express'
 import { SESSION_SECURITY_SCHEME } from '../auth/auth-openapi'
-import { SessionGuard } from '../auth/session.guard'
+import { AuthStore } from '../auth/auth-store'
+import { identityUnavailable, SessionGuard } from '../auth/session.guard'
 import { ApiRoomAvailability, ApiRoomsList } from './rooms-openapi'
 import { RoomsService } from './rooms.service'
 
@@ -10,17 +12,26 @@ import { RoomsService } from './rooms.service'
 @UseGuards(SessionGuard)
 @Controller('rooms')
 export class RoomsController {
-  constructor(private readonly rooms: RoomsService) {}
+  constructor(private readonly rooms: RoomsService, private readonly store: AuthStore) {}
+
+  private async verifyCurrent(req: Request) {
+    const current = await this.store.isCurrent(req.roomBookingActor!).catch(() => { throw identityUnavailable() })
+    if (!current) throw new UnauthorizedException()
+  }
 
   @Get()
   @ApiRoomsList()
-  list() {
-    return this.rooms.list()
+  async list(@Req() req: Request) {
+    const result = await this.rooms.list()
+    await this.verifyCurrent(req)
+    return result
   }
 
   @Get(':roomId/availability')
   @ApiRoomAvailability()
-  availability(@Param('roomId') roomId: string, @Query('date') date: unknown) {
-    return this.rooms.availability(roomId, date)
+  async availability(@Req() req: Request, @Param('roomId') roomId: string, @Query('date') date: unknown) {
+    const result = await this.rooms.availability(roomId, date)
+    await this.verifyCurrent(req)
+    return result
   }
 }

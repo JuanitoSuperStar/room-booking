@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, json, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
+import { boolean, check, index, integer, json, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
 
 export const employees = pgTable(
   'employees',
@@ -7,9 +7,16 @@ export const employees = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     oidcIssuer: text('oidc_issuer').notNull(),
     oidcSubject: text('oidc_subject').notNull(),
+    accessGeneration: integer('access_generation').default(0).notNull(),
+    accessBlocked: boolean('access_blocked').default(false).notNull(),
+    accessChangedAt: timestamp('access_changed_at', { withTimezone: true }),
+    accessRole: text('access_role'),
+    lastAdminGeneration: integer('last_admin_generation'),
   },
   (table) => [
     unique('employees_oidc_identity_unique').on(table.oidcIssuer, table.oidcSubject),
+    check('employees_access_generation_nonnegative', sql`${table.accessGeneration} >= 0`),
+    check('employees_access_role_valid', sql`${table.accessRole} IN ('employee', 'administrator')`),
   ],
 )
 
@@ -59,6 +66,7 @@ export const appSessions = pgTable('app_sessions', {
   expire: timestamp('expire', { precision: 6 }).notNull(),
 }, (table) => [
   index('app_sessions_expire_idx').on(table.expire),
+  index('app_sessions_employee_idx').on(sql`(${table.sess}->>'employeeId')`),
 ])
 
 export const oidcLoginAttempts = pgTable('oidc_login_attempts', {
@@ -67,6 +75,8 @@ export const oidcLoginAttempts = pgTable('oidc_login_attempts', {
   nonce: text('nonce').notNull(),
   verifier: text('verifier').notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+  stepUpSubject: text('step_up_subject'),
 }, (table) => [
   index('oidc_login_attempts_expires_at_idx').on(table.expiresAt),
 ])

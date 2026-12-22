@@ -17,14 +17,14 @@ export class NotificationsController {
   @Get()
   @ApiListNotifications()
   list(@Req() req: Request) {
-    return this.notifications.list(req.session.employeeId!)
+    return this.notifications.list(req.roomBookingActor!)
   }
 
   @Patch('read-all')
   @HttpCode(204)
   @ApiMarkAllNotifications()
   markAll(@Req() req: Request) {
-    return this.notifications.markAllRead(req.session.employeeId!)
+    return this.notifications.markAllRead(req.roomBookingActor!)
   }
 
   @Patch(':notificationId/read')
@@ -34,6 +34,6 @@ export class NotificationsController {
     if (id.length !== 36 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
       throw notificationError('INVALID_NOTIFICATION')
     }
-    return this.notifications.markRead(req.session.employeeId!, id)
+    return this.notifications.markRead(req.roomBookingActor!, id)
   }
 }

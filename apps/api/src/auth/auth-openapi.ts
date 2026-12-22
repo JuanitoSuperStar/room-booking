@@ -2,7 +2,7 @@ import { applyDecorators } from '@nestjs/common'
 import {
   ApiBadGatewayResponse, ApiBadRequestResponse, ApiCookieAuth, ApiForbiddenResponse,
   ApiFoundResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiQuery, ApiSeeOtherResponse,
-  ApiUnauthorizedResponse,
+  ApiUnauthorizedResponse, ApiServiceUnavailableResponse,
 } from '@nestjs/swagger'
 
 export const SESSION_SECURITY_SCHEME = 'roomBookingSession'
@@ -33,8 +33,38 @@ function location(description: string, example: string) {
 }
 
 export const unauthorizedSession = {
-  description: 'The application session is missing or expired.',
+  description: 'The application session is missing, expired or revoked.',
   ...jsonError(401, 'Unauthorized'),
+}
+
+
+export const identityUnavailableResponse = {
+  description: 'The identity provider could not verify the current session. Retry when it is available.',
+  ...jsonError(503, 'Identity verification is unavailable.', 'Service Unavailable'),
+}
+
+export const sessionProfileResponse = {
+  description: 'Current verified identity, application roles and administrative permissions.',
+  content: {
+    'application/json': {
+      schema: {
+        type: 'object',
+        required: ['employeeId', 'displayName', 'roles', 'permissions'],
+        properties: {
+          employeeId: { type: 'string', format: 'uuid' },
+          displayName: { type: 'string' },
+          roles: { type: 'array', items: { type: 'string', enum: ['employee', 'administrator'] } },
+          permissions: { type: 'array', items: { type: 'string', enum: ['users:read', 'users:manage'] } },
+        },
+      },
+      example: {
+        employeeId: 'a1b2c3d4-9876-4321-8765-123456789abc',
+        displayName: 'Office Administrator',
+        roles: ['employee', 'administrator'],
+        permissions: ['users:read', 'users:manage'],
+      },
+    },
+  },
 }
 
 const invalidOrigin = {
@@ -86,6 +116,7 @@ export function ApiAuthLogin() {
       },
     }),
     ApiForbiddenResponse(invalidOrigin),
+    ApiServiceUnavailableResponse(identityUnavailableResponse),
     ApiBadGatewayResponse({
       description: 'The Keycloak configuration could not be loaded.',
       ...jsonError(502, 'Keycloak is unavailable.', 'Bad Gateway'),
@@ -152,6 +183,14 @@ export function ApiAuthCallback() {
         },
       },
     }),
+    ApiSeeOtherResponse({
+      description: 'Administrator authentication needs a fresh Keycloak MFA step-up.',
+      headers: {
+        Location: location('Keycloak authorization URL with the required assurance.', 'http://localhost:8080/realms/room-booking/protocol/openid-connect/auth'),
+        'Set-Cookie': { description: 'Temporary sign-in attempt cookie.', schema: { type: 'string' } },
+      },
+    }),
+    ApiServiceUnavailableResponse(identityUnavailableResponse),
     ApiBadRequestResponse({
       description: 'The login attempt is missing, expired, mismatched or already consumed.',
       ...jsonError(400, 'Invalid or expired sign-in attempt.', 'Bad Request'),
@@ -161,7 +200,7 @@ export function ApiAuthCallback() {
       ...jsonError(401, 'Keycloak sign-in could not be verified.', 'Unauthorized'),
     }),
     ApiForbiddenResponse({
-      description: 'The authenticated Keycloak account is missing the employee role.',
+      description: 'The account lacks the required application roles or administrator MFA assurance.',
       ...jsonError(403, 'This account does not have Room Booking access.', 'Forbidden'),
     }),
   )
@@ -172,7 +211,7 @@ export function ApiAuthMe() {
     ApiOperation({
       summary: 'Get the signed-in employee',
       description: [
-        'Run this from the Room Booking page after signing in. The browser includes the application cookie on the same origin.',
+        'Run this from the Room Booking page after signing in. The browser includes the application cookie on the same origin. An employee has roles [employee] and an empty permissions array. An administrator has both roles and the documented administrative permissions.',
         '',
         '```js',
         "const response = await fetch('/api/auth/me')",
@@ -187,19 +226,8 @@ export function ApiAuthMe() {
       ].join('\n'),
     }),
     ApiCookieAuth(SESSION_SECURITY_SCHEME),
-    ApiOkResponse({
-      description: 'The local employee associated with the active session.',
-      content: {
-        'application/json': {
-          schema: {
-            type: 'object',
-            required: ['employeeId'],
-            properties: { employeeId: { type: 'string', format: 'uuid' } },
-          },
-          example: { employeeId: 'a1b2c3d4-9876-4321-8765-123456789abc' },
-        },
-      },
-    }),
+    ApiOkResponse(sessionProfileResponse),
+    ApiServiceUnavailableResponse(identityUnavailableResponse),
     ApiUnauthorizedResponse(unauthorizedSession),
   )
 }
@@ -223,7 +251,7 @@ export function ApiAuthLogout() {
     ApiHeader(appOrigin),
     ApiCookieAuth(SESSION_SECURITY_SCHEME),
     ApiSeeOtherResponse({
-      description: 'The local session was deleted. Follow the redirect to complete Keycloak sign-out.',
+      description: 'The local session was deleted. Follow the Keycloak sign-out redirect or return home when Keycloak is unavailable.',
       headers: {
         Location: location(
           'Keycloak end-session URL with the sign-out parameters.',

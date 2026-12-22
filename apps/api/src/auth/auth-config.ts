@@ -2,6 +2,7 @@ export const SESSION_COOKIE = 'room_booking.sid'
 export const SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000
 export const LOGIN_LIFETIME_MS = 10 * 60 * 1000
 export const CLIENT_ID = 'room-booking-app'
+export const SESSION_READER_CLIENT_ID = 'room-booking-session-reader'
 export const ROLE_CLAIM = 'room_booking_roles'
 
 export interface AuthConfig {
@@ -9,6 +10,7 @@ export interface AuthConfig {
   issuer: URL
   backchannel?: URL
   clientSecret: string
+  sessionReaderSecret: string
   sessionSecret: string
 }
 
@@ -39,11 +41,15 @@ export function readAuthConfig(): AuthConfig {
   if (app.pathname !== '/' || (backchannel && backchannel.pathname !== '/')) {
     throw new Error('APP_ORIGIN and KEYCLOAK_BACKCHANNEL_ORIGIN must be origins.')
   }
+  if (issuer.pathname.startsWith('//') || !issuer.pathname.endsWith('/realms/room-booking')) {
+    throw new Error('KEYCLOAK_ISSUER must identify the room-booking realm.')
+  }
   for (const url of [app, issuer]) {
     if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
       throw new Error('Public authentication URLs require HTTPS outside loopback development.')
     }
   }
   if (sessionSecret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters.')
-  return { origin: app.origin, issuer, backchannel, clientSecret: required('KEYCLOAK_CLIENT_SECRET'), sessionSecret }
+  return { origin: app.origin, issuer, backchannel, clientSecret: required('KEYCLOAK_CLIENT_SECRET'),
+    sessionReaderSecret: required('KEYCLOAK_SESSION_READER_SECRET'), sessionSecret }
 }
