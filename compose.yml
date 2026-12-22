@@ -26,12 +26,18 @@ services:
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-keycloak_db_dev}
     volumes:
       - ./infrastructure/postgres/keycloak.sql:/config/keycloak.sql:ro
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.3
     command: ["start-dev", "--import-realm"]
     depends_on:
       keycloak-db-init:
         condition: service_completed_successfully
+      mailpit:
+        condition: service_started
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://db:5432/keycloak
@@ -75,6 +81,8 @@ services:
       KEYCLOAK_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-keycloak_admin_dev}
       KEYCLOAK_SESSION_READER_SECRET: ${KEYCLOAK_SESSION_READER_SECRET:-room_booking_session_reader_dev}
+      KEYCLOAK_DIRECTORY_ENABLED: ${KEYCLOAK_DIRECTORY_ENABLED:-false}
+      KEYCLOAK_DEV_MAILPIT_ENABLED: ${KEYCLOAK_DEV_MAILPIT_ENABLED:-true}
       KEYCLOAK_DEV_ADMIN_ENABLED: ${KEYCLOAK_DEV_ADMIN_ENABLED:-true}
       KEYCLOAK_OFFICE_ADMIN_PASSWORD: ${KEYCLOAK_OFFICE_ADMIN_PASSWORD:-office_admin_dev}
     volumes:
@@ -122,6 +130,9 @@ services:
       KEYCLOAK_BACKCHANNEL_ORIGIN: http://keycloak:8080
       KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-room_booking_client_dev}
       KEYCLOAK_SESSION_READER_SECRET: ${KEYCLOAK_SESSION_READER_SECRET:-room_booking_session_reader_dev}
+      KEYCLOAK_DIRECTORY_ENABLED: ${KEYCLOAK_DIRECTORY_ENABLED:-false}
+      KEYCLOAK_DIRECTORY_WRITER_SECRET: ${KEYCLOAK_DIRECTORY_WRITER_SECRET:-room_booking_directory_writer_dev}
+      KEYCLOAK_OPERATION_KEY: ${KEYCLOAK_OPERATION_KEY:-cm9vbS1ib29raW5nLWRldi1vcGVyYXRpb24ta2V5ISE=}
       SESSION_SECRET: ${SESSION_SECRET:-room_booking_local_session_secret_dev}
     healthcheck:
       test:

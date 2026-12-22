@@ -296,6 +296,9 @@ test('AC-01 signs both employees in and out and reuses distinct local identities
   assert.equal(forbidden.status, 403)
   assert.equal(forbidden.headers.get('cache-control'), 'no-store')
   assert.equal((await forbidden.json()).code, 'ADMIN_REQUIRED')
+  const directoryForbidden = await client.visit(`${origin}/api/admin/users`)
+  assert.equal(directoryForbidden.status, 403)
+  assert.equal((await directoryForbidden.json()).code, 'ADMIN_REQUIRED')
   assert.deepEqual(await malformedAdminRequest(client), {
     status: 403, cache: 'no-store', body: { code: 'ADMIN_REQUIRED', message: 'Administrator access is required.' },
   })
@@ -370,6 +373,18 @@ test('administrator sign-in requires Keycloak OTP and grants the protected acces
   assert.equal(access.status, 200)
   assert.equal(access.headers.get('cache-control'), 'no-store')
   assert.deepEqual(await access.json(), profile)
+  if (process.env.KEYCLOAK_DIRECTORY_ENABLED !== 'true') {
+    const directory = await client.visit(`${origin}/api/admin/users`)
+    assert.equal(directory.status, 503)
+    assert.equal(directory.headers.get('cache-control'), 'no-store')
+    assert.equal((await directory.json()).code, 'IDENTITY_UNAVAILABLE')
+    const command = await client.visit(`${origin}/api/admin/users`, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+      body: JSON.stringify({ username: 'disabled-directory-fixture', firstName: 'Disabled', lastName: 'Directory', email: 'disabled-directory-fixture@example.test' }),
+    })
+    assert.equal(command.status, 503)
+    assert.equal((await command.json()).code, 'IDENTITY_UNAVAILABLE')
+  }
   const invalid = await client.visit(adminAccess + '?extra=true')
   assert.equal(invalid.status, 400)
   assert.equal((await invalid.json()).code, 'INVALID_REQUEST')

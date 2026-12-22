@@ -5,6 +5,10 @@ const vite = 'http://localhost:5173'
 const realm = '/admin/realms/room-booking'
 const clientId = 'room-booking-app'
 
+if (process.env.KEYCLOAK_DIRECTORY_ENABLED === 'true') {
+  throw new Error('The directory permission boundary has not passed verification.')
+}
+
 async function request(path, options = {}) {
   const response = await fetch(keycloak + path, {
     ...options,
@@ -111,6 +115,13 @@ async function configureProfile() {
   }
   if (existing) Object.assign(existing, attribute)
   else profile.attributes.push(attribute)
+  const operationMarker = {
+    name: 'roomBookingOperation', displayName: 'Room Booking operation marker',
+    permissions: { view: ['admin'], edit: ['admin'] }, multivalued: false,
+  }
+  const existingOperationMarker = profile.attributes.find((entry) => entry.name === operationMarker.name)
+  if (existingOperationMarker) Object.assign(existingOperationMarker, operationMarker)
+  else profile.attributes.push(operationMarker)
   await write(path, 'PUT', { ...profile, unmanagedAttributePolicy: null })
 }
 
@@ -289,5 +300,10 @@ const roles = await configureRoles()
 await configureProfile()
 const reader = await configureReader()
 await configurePermissions(reader)
+const realmSettings = { duplicateEmailsAllowed: false, resetPasswordAllowed: false }
+if (process.env.KEYCLOAK_DEV_MAILPIT_ENABLED === 'true') {
+  realmSettings.smtpServer = { host: 'mailpit', port: '1025', from: 'room-booking@example.test', ssl: 'false', starttls: 'false', auth: 'false' }
+}
+await write(realm, 'PUT', realmSettings)
 await configureStepUp()
 await configureDevelopmentAdministrator(roles)

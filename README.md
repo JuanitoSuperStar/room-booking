@@ -45,7 +45,7 @@ Use the [web app](http://localhost:3000) with a preconfigured development accoun
 4. Open **Employee account** and select **Sign out**. [The protected profile endpoint](http://localhost:3000/api/auth/me) now returns HTTP 401. Sign in as `employee-two` and return to the same room and date. The reserved time shows as occupied and its booking details remain private.
 5. Sign out and return as `employee-one`. In My bookings, open your reservation, select **Cancel booking**, and confirm before the start time. Follow **View released time** to the available slot, then open Notifications to see the cancellation event. [See the cancellation confirmation dialog](docs/screenshots/cancellation.jpg).
 
-For administrator access, sign out and sign in as `office-admin`. Complete the Keycloak OTP authenticator enrollment on first use and use the generated code at sign-in. The sidebar now includes **Administration / Users & roles**. The protected [administrator access endpoint](http://localhost:3000/api/admin/access) returns the verified role and permissions. An employee receives HTTP 403. The user directory and account management commands are tracked in #37 and #38.
+For administrator access, sign out and sign in as `office-admin`. Complete the Keycloak OTP authenticator enrollment on first use and use the generated code at sign-in. The sidebar now includes **Administration / Users & roles**. The protected [administrator access endpoint](http://localhost:3000/api/admin/access) returns the verified role and permissions. An employee receives HTTP 403. The [user directory API contract](docs/api/user-management.md) is under development in #37, with the administration screen planned in #38.
 
 The agenda retains the selected room and date in the URL when you refresh or share its link. Bookings belong to the authenticated employee and cannot overlap in the same room.
 
@@ -84,7 +84,7 @@ npm ci
 npm run infra:up
 ```
 
-The command starts PostgreSQL and Keycloak, applies the database migrations, seeds the meeting rooms, and configures the app's database role and Keycloak client.
+The command starts PostgreSQL, Keycloak and the local Mailpit email inbox, applies the database migrations, seeds the meeting rooms, and configures the app's database role and Keycloak client.
 
 In one terminal, from the repository root:
 
@@ -107,6 +107,14 @@ The split setup works with the defaults in `.env.example`. To override ports or 
 An explicit `PORT` overrides the host API port for development. Set it in the root `.env` or export it in both terminals. The API defaults to `APP_ORIGIN=http://localhost:5173`. For an HTTPS deployment behind a reverse proxy, configure `TRUST_PROXY` with the proxy's trusted address or subnet and use a deployment-specific session secret.
 
 Stop the host processes with Ctrl+C and run `docker compose down` from the root to stop the infrastructure.
+
+### User management development
+
+Mailpit captures local Keycloak action emails and is accessible at [localhost:8025](http://localhost:8025). Set `MAILPIT_PORT` to change the inbox port. Outside local development, set `KEYCLOAK_DEV_MAILPIT_ENABLED=false` and configure the intended SMTP service in Keycloak.
+
+The directory remains disabled (`KEYCLOAK_DIRECTORY_ENABLED=false`) while #37 validates the Keycloak permission boundary. Startup rejects enabling it until the provider integration passes its security acceptance checks. The writer secret and base64-encoded 32-byte operation encryption key are separate from the session reader and application OIDC client credentials. Use separate deployment secrets when the directory is enabled.
+
+Run `npm run build --workspace @room-booking/api` and `npm run test:admin` against a disposable migrated database using its owner `DATABASE_URL`, with the `room_booking_app` runtime grants applied. This suite uses a simulated provider and verifies the actual PostgreSQL transaction, audit and recovery boundaries.
 
 ## Database migrations
 

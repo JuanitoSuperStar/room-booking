@@ -2,6 +2,7 @@ export const SESSION_COOKIE = 'room_booking.sid'
 export const SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000
 export const LOGIN_LIFETIME_MS = 10 * 60 * 1000
 export const CLIENT_ID = 'room-booking-app'
+export const DIRECTORY_WRITER_CLIENT_ID = 'room-booking-directory-writer'
 export const SESSION_READER_CLIENT_ID = 'room-booking-session-reader'
 export const ROLE_CLAIM = 'room_booking_roles'
 
@@ -11,6 +12,9 @@ export interface AuthConfig {
   backchannel?: URL
   clientSecret: string
   sessionReaderSecret: string
+  directoryEnabled?: boolean
+  directoryWriterSecret: string
+  operationKey: string
   sessionSecret: string
 }
 
@@ -50,6 +54,15 @@ export function readAuthConfig(): AuthConfig {
     }
   }
   if (sessionSecret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters.')
+  const directoryEnabled = process.env.KEYCLOAK_DIRECTORY_ENABLED === 'true'
+  if (directoryEnabled) {
+    throw new Error('The Keycloak directory permission boundary has not passed verification. Keep KEYCLOAK_DIRECTORY_ENABLED=false.')
+  }
+  const operationKey = directoryEnabled ? required('KEYCLOAK_OPERATION_KEY') : process.env.KEYCLOAK_OPERATION_KEY ?? ''
+  if (operationKey && (Buffer.from(operationKey, 'base64').length !== 32 || Buffer.from(operationKey, 'base64').toString('base64') !== operationKey)) {
+    throw new Error('KEYCLOAK_OPERATION_KEY must be a base64-encoded 32-byte key.')
+  }
   return { origin: app.origin, issuer, backchannel, clientSecret: required('KEYCLOAK_CLIENT_SECRET'),
-    sessionReaderSecret: required('KEYCLOAK_SESSION_READER_SECRET'), sessionSecret }
+    sessionReaderSecret: required('KEYCLOAK_SESSION_READER_SECRET'),
+    directoryEnabled, directoryWriterSecret: directoryEnabled ? required('KEYCLOAK_DIRECTORY_WRITER_SECRET') : '', operationKey, sessionSecret }
 }
