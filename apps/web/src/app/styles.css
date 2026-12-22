@@ -237,6 +237,13 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; min-height: 100dvh;
 .workspace-sidebar .brand { font-size: 14px; gap: 8px; white-space: nowrap; }
 .workspace-sidebar .brand-mark { height: 31px; width: 31px; }
 .workspace-nav { display: grid; gap: 5px; }
+.workspace .workspace-nav-heading {
+  grid-column: 1 / -1;
+  margin: 16px 8px 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
 .workspace-nav a {
   display: flex;
   align-items: center;
@@ -282,6 +289,7 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; min-height: 100dvh;
 }
 .workspace .account-avatar svg { width: 17px; height: 17px; }
 .workspace .account-text { display: grid; min-width: 0; font-size: 12px; }
+.workspace .account-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace .account-text small { color: var(--muted); font-size: 11px; }
 .workspace .workspace-content {
   container-type: inline-size;
@@ -321,6 +329,16 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; min-height: 100dvh;
 
 /* Dashboard and room cards */
 .workspace .dashboard-body { display: grid; gap: 18px; padding: 19px clamp(13px, 4cqw, 38px) 25px; }
+.workspace .admin-access-panel {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: clamp(16px, 3cqw, 26px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.workspace .admin-access-panel p { max-width: 60ch; color: var(--muted); }
 .workspace .section-heading {
   display: flex;
   align-items: center;
@@ -369,6 +387,7 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; min-height: 100dvh;
 .workspace .dialog-body { display: grid; gap: 12px; margin-top: 15px; }
 .workspace .dialog-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .workspace .account-identity { display: flex; align-items: center; gap: 10px; }
+.workspace .account-identity > div { min-width: 0; overflow-wrap: anywhere; }
 .workspace .muted { color: var(--muted); font-size: 12px; }
 .workspace .employee-id { display: grid; gap: 4px; background: var(--active); padding: 11px; border-radius: 8px; }
 .workspace .employee-id span { font-size: 12px; font-weight: 600; }

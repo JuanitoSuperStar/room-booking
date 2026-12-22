@@ -59,7 +59,7 @@ function mockApi(options: {
       const employeeId = employee()
       const status = options.session?.() ?? 200
       await options.sessionDelay?.()
-      return status === 200 ? Response.json({ employeeId }) : new Response(null, { status })
+      return status === 200 ? Response.json({ employeeId, displayName: 'Employee', roles: ['employee'], permissions: [] }) : new Response(null, { status })
     }
     if (url.pathname === '/api/notifications') {
       state.reads++

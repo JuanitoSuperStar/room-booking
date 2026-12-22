@@ -51,7 +51,7 @@ function mockApi(post: (input: BookingRequest) => Response | Promise<Response> =
     const url = new URL(String(input), 'http://localhost:5173')
     if (url.pathname === '/api/notifications') return Response.json({ items: [], unreadCount: 0 })
     if (url.pathname === '/api/health') return Response.json({ status: 'ok' })
-    if (url.pathname === '/api/auth/me') return Response.json({ employeeId: 'employee-one' })
+    if (url.pathname === '/api/auth/me') return Response.json({ employeeId: 'employee-one', displayName: 'Employee One', roles: ['employee'], permissions: [] })
     if (url.pathname === '/api/rooms') return Response.json(rooms)
     if (url.pathname === '/api/bookings') {
       assert.equal(options?.method, 'POST')

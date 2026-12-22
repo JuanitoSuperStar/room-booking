@@ -50,7 +50,7 @@ function mockApi(options: {
     if (url.pathname === '/api/auth/me') {
       await options.sessionDelay?.()
       const status = options.session?.() ?? 200
-      return status === 200 ? Response.json({ employeeId: options.employeeId?.() ?? 'a1b2c3d4-9876-4321-8765-123456789abc' }) : new Response(null, { status })
+      return status === 200 ? Response.json({ employeeId: options.employeeId?.() ?? 'a1b2c3d4-9876-4321-8765-123456789abc', displayName: 'Employee', roles: ['employee'], permissions: [] }) : new Response(null, { status })
     }
     if (url.pathname === '/api/bookings') {
       assert.equal(url.search, '')

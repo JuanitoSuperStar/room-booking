@@ -55,6 +55,7 @@ Errors listed below return a machine-readable `code` and a human-readable `messa
 | `403 Forbidden` | `INVALID_ORIGIN` | The state-changing request does not come from the configured application origin. |
 | `404 Not Found` | `ROOM_NOT_FOUND` | The room identifier does not match a configured room. |
 | `409 Conflict` | `BOOKING_CONFLICT` | A confirmed booking overlaps the requested time in the same room. |
+| 503 Service Unavailable | `IDENTITY_UNAVAILABLE` | The identity provider cannot verify the current session. Retry when available. |
 
 ```json
 {

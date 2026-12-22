@@ -31,6 +31,8 @@ after(() => dom.window.close())
 
 const rooms = [{ id: 'room-andes', name: 'Andes' }, { id: 'room-sajama', name: 'Sajama' }, { id: 'room-tunari', name: 'Tunari' }]
 const employeeId = 'a1b2c3d4-9876-4321-8765-123456789abc'
+const employee = { employeeId, displayName: 'Camila Rojas', roles: ['employee'], permissions: [] }
+const administrator = { ...employee, displayName: 'Office administrator', roles: ['employee', 'administrator'], permissions: ['users:read', 'users:manage'] }
 
 function availability(roomId: string, date: string, closed = false): Availability {
   const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
@@ -47,6 +49,8 @@ function availability(roomId: string, date: string, closed = false): Availabilit
 
 type ApiOptions = {
   session?: () => number
+  identity?: () => unknown
+  sessionDelay?: () => Promise<void> | undefined
   rooms?: () => typeof rooms
   failure?: () => number | undefined
   closed?: boolean
@@ -61,8 +65,9 @@ function mockApi(options: ApiOptions = {}) {
     if (url.pathname === '/api/notifications') return Response.json({ items: [], unreadCount: 0 })
     if (url.pathname === '/api/health') return Response.json({ status: 'ok' })
     if (url.pathname === '/api/auth/me') {
+      await options.sessionDelay?.()
       const status = options.session?.() ?? 200
-      return status === 200 ? Response.json({ employeeId }) : new Response(null, { status })
+      return status === 200 ? Response.json(options.identity?.() ?? employee) : new Response(null, { status })
     }
     if (url.pathname === '/api/bookings') return Response.json([])
     if (url.pathname === '/api/rooms') {
@@ -205,6 +210,101 @@ test('session retry and safe same-origin return path', async () => {
     rememberReturnPath(invalid)
     assert.equal(readReturnPath(), '/dashboard')
   }
+  rememberReturnPath('/admin/users?q=personal%40example.test')
+  assert.equal(readReturnPath(), '/admin/users')
+  assert.equal(window.sessionStorage.getItem('room-booking:return-path'), '/admin/users')
+})
+
+test('administrators retain the employee workspace and can open their protected administration entry', async () => {
+  mockApi({ identity: () => administrator })
+  render(<MemoryRouter initialEntries={['/dashboard']}><App /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Welcome to your workspace' })
+  for (const destination of ['Dashboard', 'Availability', 'My bookings', 'Notifications']) {
+    assert.ok(screen.getByRole('link', { name: destination }))
+  }
+  const usersLink = screen.getByRole('link', { name: 'Users & roles' })
+  fireEvent.click(usersLink)
+  await screen.findByRole('heading', { name: 'Users & roles' })
+  assert.equal(usersLink.getAttribute('aria-current'), 'page')
+  assert.ok(screen.getByText('Administrator access'))
+  assert.ok(within(screen.getByRole('button', { name: 'Administrator account' })).getByText('Office administrator'))
+  fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Your account' })
+  assert.ok(within(dialog).getByText('Office administrator'))
+  assert.ok(within(dialog).getByText('Administrator · Signed in with Keycloak'))
+  assert.ok(within(dialog).getByText(employeeId))
+})
+
+test('employee deep links remain protected after login and show access denied', async () => {
+  let status = 401
+  mockApi({ session: () => status })
+  window.history.replaceState(null, '', '/admin/users')
+  const signedOut = render(<BrowserRouter><App /></BrowserRouter>)
+  const login = await screen.findByRole('button', { name: 'Continue with Keycloak' })
+  fireEvent.submit(login.closest('form')!)
+  assert.equal(readReturnPath(), '/admin/users')
+  signedOut.unmount()
+  window.history.replaceState(null, '', '/')
+  status = 200
+  render(<BrowserRouter><App /></BrowserRouter>)
+  await screen.findByRole('heading', { name: 'Access denied' })
+  assert.equal(window.location.pathname, '/admin/users')
+  assert.equal(screen.queryByRole('link', { name: 'Users & roles' }), null)
+  assert.equal(screen.queryByRole('heading', { name: 'Administrator access' }), null)
+  fireEvent.click(screen.getByRole('link', { name: 'Return to workspace' }))
+  await screen.findByRole('heading', { name: 'Welcome to your workspace' })
+})
+
+test('foreground verification hides administration while checking and clears the workspace on role changes and expired sessions', async context => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+  context.after(() => { Reflect.deleteProperty(document, 'visibilityState') })
+  let identity = administrator
+  let status = 200
+  let pending: Promise<void> | undefined
+  mockApi({ identity: () => identity, session: () => status, sessionDelay: () => pending })
+  render(<MemoryRouter initialEntries={['/admin/users']}><App /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Administrator access' })
+  fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
+  await screen.findByRole('dialog', { name: 'Your account' })
+  let release!: () => void
+  pending = new Promise<void>(resolve => { release = resolve })
+  fireEvent(window, new dom.window.Event('focus'))
+  assert.ok(!screen.queryByRole('link', { name: 'Users & roles' }))
+  assert.ok(!screen.queryByRole('dialog', { name: 'Your account' }))
+  identity = employee
+  release()
+  await screen.findByRole('heading', { name: 'Access denied' })
+  assert.ok(!screen.queryByRole('link', { name: 'Users & roles' }))
+  assert.ok(!screen.queryByRole('dialog', { name: 'Your account' }))
+  assert.ok(!screen.queryByText('Office administrator'))
+  status = 401
+  fireEvent(window, new dom.window.Event('focus'))
+  await screen.findByText('Your session has expired. Please sign in again.')
+  assert.ok(!screen.queryByRole('navigation'))
+  assert.ok(!screen.queryByRole('heading', { name: 'Access denied' }))
+})
+
+test('malformed or inconsistent session claims fail closed and the user can retry', async () => {
+  let identity: unknown = { ...administrator, roles: ['administrator'] }
+  mockApi({ identity: () => identity })
+  render(<MemoryRouter initialEntries={['/admin/users']}><App /></MemoryRouter>)
+  await screen.findByRole('alert', { name: '' })
+  assert.ok(screen.getByText('Sign-in is unavailable.'))
+  const invalid = [
+    { ...administrator, roles: ['employee', 'administrator', 'other'] },
+    { ...administrator, permissions: ['users:manage'] },
+    { ...employee, permissions: ['users:read', 'users:manage'] },
+    { ...administrator, displayName: '' },
+  ]
+  for (const candidate of invalid) {
+    identity = candidate
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByRole('button', { name: 'Retry' })
+    assert.ok(!screen.queryByRole('navigation'))
+  }
+  identity = administrator
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByRole('heading', { name: 'Administrator access' })
 })
 
 test('shared dialog handles Escape and restores focus; toast warning is accessible and dismissible', () => {
