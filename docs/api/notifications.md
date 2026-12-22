@@ -77,11 +77,12 @@ All listed errors have the JSON shape `{code, message}`.
 | Status | Code | When |
 | --- | --- | --- |
 | 400 Bad Request | `INVALID_NOTIFICATION` | Invalid notification UUID, unexpected request body or query parameters. |
-| 401 Unauthorized | `AUTHENTICATION_REQUIRED` | Missing or expired employee session. |
+| 401 Unauthorized | `AUTHENTICATION_REQUIRED` | Missing, expired or revoked employee session. |
 | 403 Forbidden | `INVALID_ORIGIN` | Missing or different Origin for a PATCH request. |
 | 404 Not Found | `NOTIFICATION_NOT_FOUND` | Notification is unknown or belongs to another employee. |
+| 503 Service Unavailable | `IDENTITY_UNAVAILABLE` | The identity provider cannot verify the current session. Retry when available. |
 
-The list has 400 and 401 errors. Both read operations have 400, 401 and 403 errors. The single-notification read operation also has 404.
+The list has 400, 401 and 503 errors. Both read operations have 400, 401, 403 and 503 errors. The single-notification read operation also has 404.
 
 ```json
 {

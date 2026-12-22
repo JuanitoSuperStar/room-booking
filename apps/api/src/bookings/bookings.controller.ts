@@ -17,19 +17,19 @@ export class BookingsController {
   @Get()
   @ApiListBookings()
   list(@Req() req: Request) {
-    return this.bookings.listUpcoming(req.session.employeeId!)
+    return this.bookings.listUpcoming(req.roomBookingActor!)
   }
 
   @Delete(':bookingId')
   @HttpCode(204)
   @ApiCancelBooking()
   cancel(@Req() req: Request, @Param('bookingId') bookingId: string) {
-    return this.bookings.cancel(req.session.employeeId!, parseBookingId(bookingId))
+    return this.bookings.cancel(req.roomBookingActor!, parseBookingId(bookingId))
   }
 
   @Post()
   @ApiCreateBooking()
   create(@Req() req: Request, @Body() body: unknown) {
-    return this.bookings.create(req.session.employeeId!, parseBooking(body))
+    return this.bookings.create(req.roomBookingActor!, parseBooking(body))
   }
 }

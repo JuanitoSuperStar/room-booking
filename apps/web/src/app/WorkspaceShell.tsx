@@ -1,9 +1,10 @@
-import { Bell, CalendarCheck, CalendarDays, Clock3, LayoutDashboard, Mountain, UserRound } from 'lucide-react'
+import { Bell, CalendarCheck, CalendarDays, Clock3, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { Dialog } from '../shared/ui/Dialog'
 import { useNotifications } from '../features/notifications/NotificationsProvider'
 import { clearReturnPath } from './returnPath'
+import { isAdministrator, type WorkspaceIdentity } from './session'
 
 export const statusText = {
   pending: 'Checking the API…',
@@ -41,13 +42,18 @@ export function WorkspaceFooter({ status }: { status: ApiStatus }) {
   )
 }
 
-export function WorkspaceShell({ employeeId, status, children }: {
-  employeeId: string
+export function WorkspaceShell({ identity, status, children }: {
+  identity: WorkspaceIdentity
   status: ApiStatus
   children: ReactNode
 }) {
   const location = useLocation()
-  const destination = destinations.find(item => item.path === location.pathname)?.label ?? 'Dashboard'
+  const administrator = isAdministrator(identity)
+  const adminRoute = location.pathname === '/admin/users'
+  const roleLabel = administrator ? 'Administrator' : 'Employee'
+  const destination = adminRoute
+    ? administrator ? 'Users & roles' : 'Access denied'
+    : destinations.find(item => item.path === location.pathname)?.label ?? 'Dashboard'
   const [accountOpen, setAccountOpen] = useState(false)
   const { inbox, loading, failed } = useNotifications()
   const unread = !loading && !failed ? inbox?.unreadCount : undefined
@@ -65,15 +71,21 @@ export function WorkspaceShell({ employeeId, status, children }: {
               {path === '/notifications' && !!unread && <span className="notification-count" aria-hidden="true">{unread}</span>}
             </NavLink>
           ))}
+          {administrator && (
+            <>
+              <p className="workspace-nav-heading">Administration</p>
+              <NavLink to="/admin/users" end><UsersRound aria-hidden="true" /> <span>Users &amp; roles</span></NavLink>
+            </>
+          )}
         </nav>
-        <button className="account-trigger" type="button" aria-label="Employee account" aria-haspopup="dialog" aria-expanded={accountOpen} onClick={() => setAccountOpen(true)}>
+        <button className="account-trigger" type="button" aria-label={roleLabel + ' account'} aria-haspopup="dialog" aria-expanded={accountOpen} onClick={() => setAccountOpen(true)}>
           <span className="account-avatar"><UserRound aria-hidden="true" /></span>
-          <span className="account-text"><strong>Employee</strong><small>Account</small></span>
+          <span className="account-text"><strong>{identity.displayName}</strong><small>{roleLabel}</small></span>
         </button>
       </aside>
       <div className="workspace-content">
         <header className="workspace-top">
-          <span>Workspace <span aria-hidden="true">/</span> {destination}</span>
+          <span>{adminRoute && administrator ? 'Administration' : 'Workspace'} <span aria-hidden="true">/</span> {destination}</span>
           <Link className="notification-bell quiet" to="/notifications" aria-label={bellLabel} aria-current={location.pathname === '/notifications' ? 'page' : undefined}>
             <Bell aria-hidden="true" />
             {!!unread && <span className="notification-count" aria-hidden="true">{unread}</span>}
@@ -86,11 +98,11 @@ export function WorkspaceShell({ employeeId, status, children }: {
         <div className="dialog-body">
           <div className="account-identity">
             <span className="account-avatar"><UserRound aria-hidden="true" /></span>
-            <div><strong>Employee account</strong><p className="muted">Signed in with Keycloak</p></div>
+            <div><strong>{identity.displayName}</strong><p className="muted">{roleLabel} · Signed in with Keycloak</p></div>
           </div>
           <div className="employee-id">
             <span>Employee ID</span>
-            <code>{employeeId}</code>
+            <code>{identity.employeeId}</code>
           </div>
         </div>
         <div className="dialog-actions">

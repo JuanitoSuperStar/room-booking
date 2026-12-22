@@ -56,10 +56,11 @@ All listed errors use the existing booking error shape `{code, message}`.
 | Status | Code | When |
 | --- | --- | --- |
 | 400 Bad Request | `INVALID_BOOKING` | Invalid UUID or unexpected request data. |
-| 401 Unauthorized | `AUTHENTICATION_REQUIRED` | The employee session is missing or expired. |
+| 401 Unauthorized | `AUTHENTICATION_REQUIRED` | The employee session is missing, expired or revoked. |
 | 403 Forbidden | `INVALID_ORIGIN` | The cancellation request has a missing or foreign Origin. |
 | 404 Not Found | `BOOKING_NOT_FOUND` | The booking does not exist or belongs to another employee. |
 | 409 Conflict | `BOOKING_STARTED` | The employee's active booking has reached its start time. |
+| 503 Service Unavailable | `IDENTITY_UNAVAILABLE` | The identity provider cannot verify the current session. Retry when available. |
 
 ```json
 {
@@ -68,7 +69,7 @@ All listed errors use the existing booking error shape `{code, message}`.
 }
 ```
 
-The list uses 400 and 401, and cancellation uses all five error statuses. Requests for another employee's booking and unknown booking IDs produce identical 404 responses, regardless of the reservation's status.
+The list uses 400, 401 and 503. Cancellation uses all listed error statuses. Requests for another employee's booking and unknown booking IDs produce identical 404 responses, regardless of the reservation's status.
 
 The database exposes an owner-scoped list function and cancellation function to the trusted application runtime. Direct reads of booking titles/employee IDs and direct updates/deletes remain forbidden for that role. The application derives the employee ID from the authenticated session for each call.
 

@@ -1,7 +1,7 @@
 import { applyDecorators } from '@nestjs/common'
 import {
   ApiBadRequestResponse, ApiForbiddenResponse, ApiHeader, ApiNoContentResponse,
-  ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiUnauthorizedResponse,
+  ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiUnauthorizedResponse, ApiServiceUnavailableResponse,
 } from '@nestjs/swagger'
 import { notificationErrorExample, type NotificationErrorCode } from './notification-errors'
 
@@ -46,6 +46,7 @@ function errorResponse(code: NotificationErrorCode, description: string) {
 
 const badRequest = ApiBadRequestResponse(errorResponse('INVALID_NOTIFICATION', 'Invalid notification ID, unexpected body or query parameters.'))
 const unauthorized = ApiUnauthorizedResponse(errorResponse('AUTHENTICATION_REQUIRED', 'The employee session is missing or expired.'))
+const unavailable = ApiServiceUnavailableResponse(errorResponse('IDENTITY_UNAVAILABLE', 'The identity provider could not verify the current session.'))
 const forbidden = ApiForbiddenResponse(errorResponse('INVALID_ORIGIN', 'The Origin is missing or differs from the application origin.'))
 const origin = ApiHeader({ name: 'Origin', required: true, description: 'Exact application origin, provided by the browser.', example: 'http://localhost:3000' })
 
@@ -87,6 +88,7 @@ export function ApiListNotifications() {
     }),
     badRequest,
     unauthorized,
+    unavailable,
   )
 }
 
@@ -108,6 +110,7 @@ export function ApiMarkNotification() {
     ApiNoContentResponse({ description: 'Notification is read. The response body is empty.' }),
     badRequest,
     unauthorized,
+    unavailable,
     forbidden,
     ApiNotFoundResponse(errorResponse('NOTIFICATION_NOT_FOUND', 'No notification with this ID belongs to the signed-in employee.')),
   )
@@ -130,6 +133,7 @@ export function ApiMarkAllNotifications() {
     ApiNoContentResponse({ description: 'The existing unread notifications were marked as read. The response body is empty.' }),
     badRequest,
     unauthorized,
+    unavailable,
     forbidden,
   )
 }

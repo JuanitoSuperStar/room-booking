@@ -5,6 +5,7 @@ const workspaceRoutes = [
   '/availability?room=room-andes&date=2030-01-07',
   '/bookings?booking=1f67f1fc-77ea-414f-abad-31c0820cfddb',
   '/notifications',
+  '/admin/users',
 ]
 
 export async function verifyWebSurface(base) {

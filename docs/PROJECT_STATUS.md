@@ -26,7 +26,7 @@ For development, start from the current `main` branch or the release tag recorde
 
 The [V2 roadmap (#34)](https://github.com/JuanitoSuperStar/room-booking/issues/34) and [V2.0 milestone](https://github.com/JuanitoSuperStar/room-booking/milestone/1) track user administration, rooms and schedules, booking operations, email notifications and release validation.
 
-Start with [design ticket #35](https://github.com/JuanitoSuperStar/room-booking/issues/35) and the [full-viewport workspace (#49)](https://github.com/JuanitoSuperStar/room-booking/issues/49). Review the [administrator access and user lifecycle proposal](v2/administrator-access.md) and [Altiplano Users preview](v2/users-preview.html) before implementing [role-aware sessions (#36)](https://github.com/JuanitoSuperStar/room-booking/issues/36), [user management API (#37)](https://github.com/JuanitoSuperStar/room-booking/issues/37) and [the administration screen (#38)](https://github.com/JuanitoSuperStar/room-booking/issues/38).
+The [design ticket #35](https://github.com/JuanitoSuperStar/room-booking/issues/35) and the [full-viewport workspace (#49)](https://github.com/JuanitoSuperStar/room-booking/issues/49) are complete. Review the [administrator access and user lifecycle proposal](v2/administrator-access.md) and [Altiplano Users preview](v2/users-preview.html) before implementing [role-aware sessions (#36)](https://github.com/JuanitoSuperStar/room-booking/issues/36), [user management API (#37)](https://github.com/JuanitoSuperStar/room-booking/issues/37) and [the administration screen (#38)](https://github.com/JuanitoSuperStar/room-booking/issues/38).
 
 ## Record progress before switching contexts
 

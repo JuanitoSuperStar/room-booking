@@ -31,18 +31,21 @@ Compose starts the application, PostgreSQL, and Keycloak and applies the applica
 
 ### Try sign-in and sign-out
 
-Use the [web app](http://localhost:3000) with either preconfigured demo account. If you changed the passwords in `.env`, use the configured values.
+Use the [web app](http://localhost:3000) with a preconfigured development account. If you changed the passwords in `.env`, use the configured values.
 
 | Employee | Development password |
 | --- | --- |
 | `employee-one` | `employee_one_dev` |
 | `employee-two` | `employee_two_dev` |
+| `office-admin` | `office_admin_dev` |
 
 1. Select **Continue with Keycloak** and sign in as `employee-one`. The [Dashboard](http://localhost:3000/dashboard) shows today's room availability and your upcoming reservations in Bolivia time.
 2. Open [Availability](http://localhost:3000/availability). Select Andes and a future weekday, then choose an available time such as 10:00, a supported duration (30, 60 or 90 minutes), and an optional meeting title. Confirm the reservation to update the agenda and see the success notification.
 3. Open [My bookings](http://localhost:3000/bookings) to view the reservation and its details. Use the room and date filters if needed. The [Notifications](http://localhost:3000/notifications) bell opens your personal inbox, where you can mark individual or all notifications as read.
 4. Open **Employee account** and select **Sign out**. [The protected profile endpoint](http://localhost:3000/api/auth/me) now returns HTTP 401. Sign in as `employee-two` and return to the same room and date. The reserved time shows as occupied and its booking details remain private.
 5. Sign out and return as `employee-one`. In My bookings, open your reservation, select **Cancel booking**, and confirm before the start time. Follow **View released time** to the available slot, then open Notifications to see the cancellation event. [See the cancellation confirmation dialog](docs/screenshots/cancellation.jpg).
+
+For administrator access, sign out and sign in as `office-admin`. Complete the Keycloak OTP authenticator enrollment on first use and use the generated code at sign-in. The sidebar now includes **Administration / Users & roles**. The protected [administrator access endpoint](http://localhost:3000/api/admin/access) returns the verified role and permissions. An employee receives HTTP 403. The user directory and account management commands are tracked in #37 and #38.
 
 The agenda retains the selected room and date in the URL when you refresh or share its link. Bookings belong to the authenticated employee and cannot overlap in the same room.
 
@@ -51,9 +54,9 @@ The agenda retains the selected room and date in the URL when you refresh or sha
 Keycloak uses its own database and role within the Compose PostgreSQL service. The bootstrap service can run again on an existing volume and keeps application records. Start just PostgreSQL and Keycloak with `docker compose up --wait keycloak`.
 Custom PostgreSQL roles that connect to the application database need an explicit `CONNECT` grant on `room_booking`.
 
-The Compose image runs in development mode with loopback-only HTTP. The Keycloak configuration service updates the app client's redirect allowlists and ID token role mapper on both new and existing realms. The NestJS runtime uses the separate non-superuser `room_booking_app` database role.
+The Compose image runs in development mode with loopback-only HTTP. The Keycloak configuration service reconciles the app client, roles, direct role mapper, user profile, administrator MFA flow and a read-only session reader on both new and existing realms. It provisions the development administrator on the first run. The setup validates the existing administrator binding without overwriting account changes. Use `KEYCLOAK_DEV_ADMIN_ENABLED=false` for environments provisioned by an identity operator. The NestJS runtime uses the separate non-superuser `room_booking_app` database role.
 
-Choose credentials before the first start. Existing database role passwords, Keycloak user passwords and client secrets persist across restarts. Update those values in PostgreSQL or Keycloak before changing the corresponding local setting on an initialized volume.
+Choose credentials before the first start. Set `KEYCLOAK_SESSION_READER_SECRET` and `KEYCLOAK_OFFICE_ADMIN_PASSWORD` using the local environment or deployment secret store. The application runtime receives the reader secret, while bootstrap credentials stay in the configuration job. After upgrading V1, run the infrastructure startup or full Compose workflow to apply the migration and Keycloak reconciliation, then sign in again. Existing employee identities, bookings and notifications are preserved. Existing database role passwords, Keycloak user passwords and the interactive client secret persist across restarts. Update those values in PostgreSQL or Keycloak before changing the corresponding local setting on an initialized volume. The configuration job reconciles the session reader secret from the configured environment on each run.
 
 ## Preview the frontend without Docker
 
@@ -97,7 +100,7 @@ cd apps/web
 npm run dev
 ```
 
-Open [the Vite app](http://localhost:5173) and try either demo account from [Try sign-in and sign-out](#try-sign-in-and-sign-out). The API reloads on TypeScript changes and Vite reloads on frontend changes. Vite proxies `/api` to NestJS on port `3000`, so the browser uses the frontend origin for authentication and API requests. You can also start both development processes from the root with `npm run dev` once the infrastructure is ready.
+Open [the Vite app](http://localhost:5173) and try a development account from [Try sign-in and sign-out](#try-sign-in-and-sign-out). The API reloads on TypeScript changes and Vite reloads on frontend changes. Vite proxies `/api` to NestJS on port `3000`, so the browser uses the frontend origin for authentication and API requests. You can also start both development processes from the root with `npm run dev` once the infrastructure is ready.
 
 The split setup works with the defaults in `.env.example`. To override ports or local credentials, copy it to `.env` in the repository root. `APP_PORT` sets the development API port and the Vite proxy target, and Compose uses it as its published app port in the full stack. `POSTGRES_PORT` and `KEYCLOAK_PORT` set the published infrastructure ports. The frontend stays on port `5173`, which is registered as a Keycloak callback origin. Restart the development commands after changing the environment.
 
@@ -148,7 +151,7 @@ CI runs the smoke check, database tests, and the Keycloak application integratio
 
 To check the migration and seed locally, set `DATABASE_URL` to a fresh test database with the migrations and seed applied, then run `npm run test:db`. CI performs these checks with PostgreSQL 17.
 
-With the Compose stack running and npm dependencies installed, run `node --env-file-if-exists=.env tests/keycloak-smoke.mjs` to check realm discovery, sign-in for both demo employees, and Keycloak database isolation. CI runs the check against a fresh volume and against an existing application volume with a booking. Run `npm run test:auth` against the running development stack to exercise the application's full authentication flow, including a temporary Keycloak account without the employee role, and the authenticated room availability and booking endpoints, including concurrent reservations, private upcoming lists, ownership checks, cancellation, and the persistent personal notification inbox. Use an isolated test stack for the full unread and bulk-read checks.
+With the Compose stack running and npm dependencies installed, run `node --env-file-if-exists=.env tests/keycloak-smoke.mjs --session-reader` after configuration to check realm discovery, demo employee sign-in, database isolation, and the least-privilege identity reader. CI runs the check against a fresh volume and against an existing application volume with a booking. Run `npm run test:auth` against the running development stack to exercise the application's full authentication flow, including a temporary Keycloak account without application access, administrator MFA, employee authorization denial, role changes, account disable, remote logout, and a concurrent revocation/booking test, and the authenticated room availability and booking endpoints, including concurrent reservations, private upcoming lists, ownership checks, cancellation, and the persistent personal notification inbox. Use an isolated test stack for the full unread and bulk-read checks.
 
 ## Project documentation
 

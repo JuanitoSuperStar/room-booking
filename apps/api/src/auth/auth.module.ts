@@ -4,14 +4,19 @@ import { AuthController } from './auth.controller'
 import { SessionGuard } from './session.guard'
 import { AuthStore } from './auth-store'
 import { OidcClient } from './oidc-client'
+import { KeycloakReader } from './keycloak-reader'
+import { SessionAccess } from './session-access'
+import { AdminController, AdministratorGuard } from './admin.controller'
 
 @Module({})
 export class AuthModule {
   static register(config: AuthConfig): DynamicModule {
     return {
       module: AuthModule,
-      controllers: [AuthController],
-      providers: [{ provide: AUTH_CONFIG, useValue: config }, AuthStore, OidcClient, SessionGuard],
+      global: true,
+      controllers: [AuthController, AdminController],
+      providers: [{ provide: AUTH_CONFIG, useValue: config }, AuthStore, OidcClient, KeycloakReader, SessionAccess, SessionGuard, AdministratorGuard],
+      exports: [AuthStore, SessionAccess, SessionGuard, AdministratorGuard],
     }
   }
 }

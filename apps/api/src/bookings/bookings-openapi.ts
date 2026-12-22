@@ -1,7 +1,7 @@
 import { applyDecorators } from '@nestjs/common'
 import {
   ApiBadRequestResponse, ApiBody, ApiConflictResponse, ApiCreatedResponse, ApiForbiddenResponse,
-  ApiHeader, ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiUnauthorizedResponse,
+  ApiHeader, ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiUnauthorizedResponse, ApiServiceUnavailableResponse,
 } from '@nestjs/swagger'
 import { bookingErrorExample, type BookingErrorCode } from './booking-errors'
 
@@ -89,7 +89,8 @@ export function ApiCreateBooking() {
       },
     }),
     ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid JSON, fields, date, start time, duration, or opening hours.')),
-    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing or expired.')),
+    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing, expired or revoked.')),
+    ApiServiceUnavailableResponse(responseError('IDENTITY_UNAVAILABLE', 'The identity provider could not verify the current session.')),
     ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'The request origin is missing or different from the application origin.')),
     ApiNotFoundResponse(responseError('ROOM_NOT_FOUND', 'The selected room does not exist.')),
     ApiConflictResponse(responseError('BOOKING_CONFLICT', 'The requested booking overlaps an active booking in the same room.')),
@@ -142,7 +143,8 @@ export function ApiListBookings() {
       },
     }),
     ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Unexpected query parameters or request body.')),
-    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing or expired.')),
+    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing, expired or revoked.')),
+    ApiServiceUnavailableResponse(responseError('IDENTITY_UNAVAILABLE', 'The identity provider could not verify the current session.')),
   )
 }
 
@@ -163,7 +165,8 @@ export function ApiCancelBooking() {
     ApiHeader({ name: 'Origin', required: true, description: 'The exact application origin, provided by the browser.', example: 'http://localhost:3000' }),
     ApiNoContentResponse({ description: 'The booking was canceled or was already canceled by its owner.' }),
     ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid booking identifier, unexpected body or query parameters.')),
-    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing or expired.')),
+    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing, expired or revoked.')),
+    ApiServiceUnavailableResponse(responseError('IDENTITY_UNAVAILABLE', 'The identity provider could not verify the current session.')),
     ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'The request origin is missing or different from the application origin.')),
     ApiNotFoundResponse(responseError('BOOKING_NOT_FOUND', 'No booking with this identifier belongs to the signed-in employee.')),
     ApiConflictResponse(responseError('BOOKING_STARTED', 'The active booking has reached its start time.')),

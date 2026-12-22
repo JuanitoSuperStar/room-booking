@@ -23,7 +23,7 @@ HTTP 200 — rooms ordered by name. The default installation includes:
 ]
 ```
 
-HTTP 401 — missing or expired session.
+HTTP 401 — missing, expired or revoked session.
 
 ```json
 { "statusCode": 401, "message": "Unauthorized" }
@@ -83,7 +83,7 @@ HTTP 400 — missing, malformed or impossible calendar date.
 { "statusCode": 400, "message": "Date must be a valid YYYY-MM-DD calendar date.", "error": "Bad Request" }
 ```
 
-HTTP 401 — missing or expired session.
+HTTP 401 — missing, expired or revoked session.
 
 ```json
 { "statusCode": 401, "message": "Unauthorized" }
@@ -93,6 +93,12 @@ HTTP 404 — unknown room.
 
 ```json
 { "statusCode": 404, "message": "Room not found.", "error": "Not Found" }
+```
+
+Both room endpoints return HTTP 503 when identity verification is unavailable.
+
+```json
+{ "statusCode": 503, "message": "Identity verification is unavailable.", "error": "Service Unavailable" }
 ```
 
 The session is checked before the date and room. The frontend requests the selected day for each room, shows the next available start in the room selector, and displays the daily agenda of the selected room. Booking creation is tracked separately in the [create booking contract](create-booking.md).

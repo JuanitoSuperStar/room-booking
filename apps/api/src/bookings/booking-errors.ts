@@ -3,6 +3,7 @@ import { HttpException } from '@nestjs/common'
 const bookingErrors = {
   INVALID_BOOKING: { status: 400, message: 'The booking data or selected time is invalid.' },
   AUTHENTICATION_REQUIRED: { status: 401, message: 'Sign in to access bookings.' },
+  IDENTITY_UNAVAILABLE: { status: 503, message: 'Identity verification is unavailable.' },
   INVALID_ORIGIN: { status: 403, message: 'Invalid request origin.' },
   ROOM_NOT_FOUND: { status: 404, message: 'Room not found.' },
   BOOKING_NOT_FOUND: { status: 404, message: 'Booking not found.' },

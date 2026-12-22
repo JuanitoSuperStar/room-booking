@@ -32,7 +32,7 @@ jobs:
           npm run db:seed
           npm run test:db
       - name: Verify Keycloak and demo sign-in with a fresh volume
-        run: node tests/keycloak-smoke.mjs
+        run: node tests/keycloak-smoke.mjs --session-reader
       - name: Verify application sign-in and sign-out
         run: npm run test:auth
       - if: failure()
@@ -83,6 +83,7 @@ jobs:
           test -z "$(docker compose ps --all --services app)"
           docker compose up --build --wait --wait-timeout 150
           node tests/docker-smoke.mjs
+          node tests/keycloak-smoke.mjs --session-reader
           npm run test:auth
       - if: failure()
         run: docker compose logs --no-color

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { AdminUsers } from '../features/admin/AdminUsers'
 import { RoomAvailability } from '../features/availability/RoomAvailability'
 import { Dashboard } from '../features/dashboard/Dashboard'
 import { MyBookings } from '../features/bookings/MyBookings'
@@ -9,10 +10,11 @@ import { ScheduleRefreshContext } from '../shared/useScheduleRefresh'
 import { ToastProvider } from '../shared/ui/Toast'
 import { Brand, WorkspaceFooter, WorkspaceShell, type ApiStatus } from './WorkspaceShell'
 import { clearReturnPath, readReturnPath, rememberReturnPath } from './returnPath'
+import { isAdministrator, readWorkspaceIdentity, workspaceIdentityKey, type WorkspaceIdentity } from './session'
 
 type Session =
   | { status: 'loading' | 'signed-out' | 'unavailable' }
-  | { status: 'signed-in'; employeeId: string }
+  | { status: 'signed-in'; identity: WorkspaceIdentity }
 
 function HomeRedirect() {
   const [destination] = useState(readReturnPath)
@@ -20,20 +22,21 @@ function HomeRedirect() {
   return <Navigate to={destination} replace />
 }
 
-function ProtectedWorkspace({ employeeId, status, onSessionExpired }: {
-  employeeId: string
+function ProtectedWorkspace({ identity, status, onSessionExpired }: {
+  identity: WorkspaceIdentity
   status: ApiStatus
   onSessionExpired: () => void
 }) {
   const { refresh } = useNotifications()
   return (
-    <WorkspaceShell employeeId={employeeId} status={status}>
+    <WorkspaceShell identity={identity} status={status}>
       <Routes>
         <Route path="/" element={<HomeRedirect />} />
         <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
         <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/notifications" element={<Notifications />} />
+        <Route path="/admin/users" element={<AdminUsers allowed={isAdministrator(identity)} />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </WorkspaceShell>
@@ -49,13 +52,13 @@ export function App() {
   const [scheduleRevision, setScheduleRevision] = useState(0)
   const [checkingSession, setCheckingSession] = useState(false)
   const previousFocus = useRef<HTMLElement | null>(null)
-  const employee = useRef<string | null>(null)
+  const identityKey = useRef<string | null>(null)
   const sessionRequest = useRef<AbortController | null>(null)
 
   const onSessionExpired = useCallback(() => {
     sessionRequest.current?.abort()
     sessionRequest.current = null
-    employee.current = null
+    identityKey.current = null
     setCheckingSession(false)
     setExpired(true)
     setSession({ status: 'signed-out' })
@@ -84,23 +87,23 @@ export function App() {
         const response = await fetch('/api/auth/me', { signal, cache: 'no-store' })
         if (signal.aborted) return
         if (!response.ok) {
-          if (response.status === 401 && employee.current) setExpired(true)
-          employee.current = null
+          if (response.status === 401 && identityKey.current) setExpired(true)
+          identityKey.current = null
           setSession({ status: response.status === 401 ? 'signed-out' : 'unavailable' })
           return
         }
-        const { employeeId } = await response.json()
-        if (typeof employeeId !== 'string' || !employeeId) throw new Error('Missing employee identity')
+        const identity = readWorkspaceIdentity(await response.json())
         if (signal.aborted) return
-        if (employee.current === employeeId) {
+        const key = workspaceIdentityKey(identity)
+        if (identityKey.current === key) {
           setScheduleRevision(value => value + 1)
         }
-        employee.current = employeeId
+        identityKey.current = key
         setExpired(false)
-        setSession({ status: 'signed-in', employeeId })
+        setSession({ status: 'signed-in', identity })
       } catch {
         if (!signal.aborted) {
-          employee.current = null
+          identityKey.current = null
           setSession({ status: 'unavailable' })
         }
       } finally {
@@ -151,9 +154,9 @@ export function App() {
           {checkingSession && <p className="message" role="status">Checking your session…</p>}
           <div hidden={checkingSession} inert={checkingSession}>
             <ScheduleRefreshContext.Provider value={scheduleRevision}>
-              <ToastProvider key={session.employeeId}>
+              <ToastProvider key={workspaceIdentityKey(session.identity)}>
                 <NotificationsProvider onSessionExpired={onSessionExpired}>
-                  <ProtectedWorkspace employeeId={session.employeeId} status={status} onSessionExpired={onSessionExpired} />
+                  <ProtectedWorkspace identity={session.identity} status={status} onSessionExpired={onSessionExpired} />
                 </NotificationsProvider>
               </ToastProvider>
             </ScheduleRefreshContext.Provider>
