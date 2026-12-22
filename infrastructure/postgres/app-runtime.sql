@@ -34,3 +34,11 @@ GRANT EXECUTE ON FUNCTION public.cancel_employee_booking(uuid, uuid) TO room_boo
 GRANT EXECUTE ON FUNCTION public.employee_notifications(uuid) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.read_employee_notification(uuid, uuid) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.read_all_employee_notifications(uuid) TO room_booking_app;
+GRANT UPDATE (access_blocked, setup_pending, email_reverification_pending, last_verified_sign_in_at,
+  credential_email_until, email_uncertain, directory_revision) ON employees TO room_booking_app;
+GRANT SELECT, INSERT ON management_operations TO room_booking_app;
+GRANT UPDATE (target_id, state, phase, encrypted_payload, receipt, http_status, lease_until, updated_at) ON management_operations TO room_booking_app;
+GRANT SELECT ON management_coordination TO room_booking_app;
+GRANT UPDATE (active_operation) ON management_coordination TO room_booking_app;
+GRANT INSERT ON management_audit TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.employee_future_booking_count(uuid) TO room_booking_app;

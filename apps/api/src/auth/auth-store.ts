@@ -135,7 +135,7 @@ export class AuthStore implements OnApplicationShutdown {
     })
   }
 
-  async completeLogin(actor: SessionActor, attempt: LoginAttempt, authenticatedAt: number) {
+  async completeLogin(actor: SessionActor, attempt: LoginAttempt, authenticatedAt: number, verifiedProfile = false) {
     return transaction(this.pool, async client => {
       const { rows: [state] } = await client.query<AccessState>(
         `SELECT ${accessColumns} FROM employees WHERE id = $1::uuid AND oidc_issuer = $2 AND oidc_subject = $3 FOR UPDATE`, [actor.employeeId, actor.issuer, actor.subject],
@@ -146,8 +146,16 @@ export class AuthStore implements OnApplicationShutdown {
           !await storedSession(client, actor, false)) return false
       await client.query(
         `UPDATE employees SET access_role = $2,
-              last_admin_generation = CASE WHEN $2 = 'administrator' THEN access_generation ELSE NULL END
-          WHERE id = $1::uuid`, [actor.employeeId, actor.role],
+              directory_revision = directory_revision + CASE WHEN
+                access_role IS DISTINCT FROM $2 OR
+                last_admin_generation IS DISTINCT FROM (CASE WHEN $2 = 'administrator' THEN access_generation ELSE NULL END) OR
+                ($3::boolean AND (setup_pending OR email_reverification_pending OR last_verified_sign_in_at IS NULL))
+                THEN 1 ELSE 0 END,
+              last_admin_generation = CASE WHEN $2 = 'administrator' THEN access_generation ELSE NULL END,
+              setup_pending = CASE WHEN $3::boolean THEN false ELSE setup_pending END,
+              email_reverification_pending = CASE WHEN $3::boolean THEN false ELSE email_reverification_pending END,
+              last_verified_sign_in_at = CASE WHEN $3::boolean THEN clock_timestamp() ELSE last_verified_sign_in_at END
+          WHERE id = $1::uuid`, [actor.employeeId, actor.role, verifiedProfile],
       )
       // Only the committed transaction publishes an authenticated session. The
       // earlier express-session save creates a pending, unusable cookie record.
