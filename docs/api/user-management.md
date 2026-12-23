@@ -1,6 +1,6 @@
 # User management API
 
-The directory uses the Room Booking Keycloak realm extension described in the [approved security boundary](../v2/administrator-access.md#keycloak-boundary). The session reader retains its separate read-only Admin API grants. The dedicated directory writer receives only the extension access role. The extension is awaiting the full live security verification for #37; the directory remains disabled by default. Setting `KEYCLOAK_DIRECTORY_ENABLED=false` suspends application directory commands and reads; an otherwise authorized request receives HTTP 503.
+The directory uses the Room Booking Keycloak realm extension described in the [approved security boundary](../v2/administrator-access.md#keycloak-boundary). The session reader retains its separate read-only Admin API grants. The dedicated directory writer receives only the extension access role. The directory is enabled by default. Setting `KEYCLOAK_DIRECTORY_ENABLED=false`, rerunning the Keycloak configuration and restarting the API suspends directory commands and reads and disables the writer client. An otherwise authorized request receives HTTP 503.
 
 The user-management endpoints implement the approved [administrator access design](../v2/administrator-access.md). Sign in as an administrator through Keycloak with MFA. The browser uses the application session cookie. An employee-only session receives HTTP 403, and an invalid or revoked session receives HTTP 401.
 
@@ -156,7 +156,7 @@ The Swagger UI at `/api/docs` contains per-route examples, schemas, parameters a
 
 ## Operator recovery
 
-Keep the operation encryption key available throughout a recovery. Suspend application instances and establish that the provider has finished any outstanding requests before resolving an operation. Inspect the redacted operation state, then verify the exact identity, role, profile and required actions in Keycloak. For an access change or incomplete creation, end the affected provider sessions and keep the local access block in place until reconciliation commits. The operator may need to restore the original or intended provider state using separate operator credentials.
+Keep the operation encryption key available throughout a recovery. Suspend application instances and establish that the provider has finished any outstanding requests before resolving an operation. Enable the dedicated writer for the operator recovery process while the application instances are stopped. Inspect the redacted operation state, then verify the exact identity, role, profile and required actions in Keycloak. For an access change or incomplete creation, end the affected provider sessions and keep the local access block in place until reconciliation commits. The operator may need to restore the original or intended provider state using separate operator credentials.
 
 After the lease expires, run the recovery process from the application container with its configured database and provider credentials. Use a non-sensitive reason and explicitly acknowledge that the provider is quiescent.
 
@@ -166,4 +166,4 @@ docker compose run --rm --no-deps --entrypoint node app apps/api/dist/admin/oper
 docker compose run --rm --no-deps --entrypoint node app apps/api/dist/admin/operator-recovery.js release-email-hold <user-id> --confirm-quiescence 'Verified no outstanding email request'
 ```
 
-Use `fail` in place of `complete` only when the prior state is verified. An identified creation must be reconciled while preserving its immutable identity. An uncertain email remains recorded as unknown, with its hold released only upon separate operator confirmation. Releasing that hold starts a fresh 15-minute cooldown. Recovery appends audit records and does not send provider writes or emails.
+Use `fail` in place of `complete` only when the prior state is verified. An identified creation must be reconciled while preserving its immutable identity. When an invitation may have been issued and the employee has already completed its credential actions, recovery accepts verified progress of those actions while requiring the identity, role and other profile fields to match. Setup still requires a successful Room Booking sign-in. An uncertain email remains recorded as unknown, with its hold released only upon separate operator confirmation. Releasing that hold starts a fresh 15-minute cooldown. Recovery appends audit records and does not send provider writes or emails.

@@ -40,6 +40,21 @@ jobs:
         run: npm run test:auth
       - name: Verify the real directory security boundary and credential email lifecycle
         run: npm run test:admin:live
+      - name: Reject shared interactive and directory writer secrets
+        env:
+          KEYCLOAK_DIRECTORY_WRITER_SECRET: room_booking_client_dev
+        run: |
+          if docker compose run --rm --no-deps keycloak-config > "$RUNNER_TEMP/writer-secret-check.log" 2>&1; then
+            exit 1
+          fi
+          grep -q 'directory writer requires a separate client secret' "$RUNNER_TEMP/writer-secret-check.log"
+      - name: Verify that directory suspension preserves ordinary sign-in
+        env:
+          KEYCLOAK_DIRECTORY_ENABLED: 'false'
+        run: |
+          docker compose run --rm --no-deps keycloak-config
+          docker compose up --no-deps --wait app
+          node --test --test-name-pattern='AC-01|administrator sign-in' tests/auth.test.mjs
       - if: failure()
         run: docker compose logs --no-color
       - if: always()
@@ -49,44 +64,65 @@ jobs:
     env:
       DATABASE_URL: postgresql://room_booking:room_booking_dev@127.0.0.1:5432/room_booking
       KEYCLOAK_DIRECTORY_ENABLED: 'true'
+      COMPOSE_PROJECT_NAME: room-booking-v2-upgrade
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Prepare an application volume without Keycloak
+      - name: Prepare the published V1 database and identity realm
         run: |
-          docker compose up --wait db
-          npm run db:migrate
-          npm run db:seed
-          docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U room_booking -d room_booking <<'SQL'
+          legacy=$(mktemp -d "$GITHUB_WORKSPACE/.legacy-v1-test.XXXXXX")
+          trap 'rm -rf -- "$legacy"' EXIT
+          git archive v1.0.0 | tar -x -C "$legacy"
+          legacy_compose=(docker compose -f "$legacy/compose.yml")
+          "${legacy_compose[@]}" up --wait --wait-timeout 150 keycloak
+          "${legacy_compose[@]}" run --rm --build --no-deps app-db-migrate
+          "${legacy_compose[@]}" run --rm --no-deps app-db-init
+          "${legacy_compose[@]}" run --rm --no-deps keycloak-config
+          initial_identity=$(node tests/keycloak-smoke.mjs)
+          printf '%s\n' "$initial_identity" > "$RUNNER_TEMP/v1-identities.json"
+          subject=$(node -e 'console.log(JSON.parse(process.argv[1]).subjects[0])' "$initial_identity")
+          "${legacy_compose[@]}" exec -T db psql -X -v ON_ERROR_STOP=1 -v subject="$subject" -U room_booking -d room_booking <<'SQL'
           INSERT INTO employees (id, oidc_issuer, oidc_subject)
-          VALUES ('00000000-0000-4000-8000-000000000006', 'https://identity.example.test', 'existing-employee');
+          VALUES ('00000000-0000-4000-8000-000000000006', 'http://localhost:8080/realms/room-booking', :'subject');
           INSERT INTO bookings (room_id, employee_id, starts_at, ends_at, title)
           VALUES ('room-andes', '00000000-0000-4000-8000-000000000006',
                   '2030-01-07 10:00:00-04', '2030-01-07 10:30:00-04', 'Existing booking');
+          UPDATE notifications SET read_at = '2026-01-01 00:00:00+00'
+          WHERE booking_id IN (SELECT id FROM bookings WHERE employee_id = '00000000-0000-4000-8000-000000000006');
+          INSERT INTO app_sessions (sid, sess, expire)
+          VALUES ('legacy-session-fixture', '{"employeeId":"00000000-0000-4000-8000-000000000006"}', '2030-01-01');
+          INSERT INTO oidc_login_attempts (state, session_id, nonce, verifier, expires_at)
+          VALUES ('legacy-attempt-fixture', 'legacy-session-fixture', 'nonce', 'verifier', '2030-01-01');
           SQL
-          docker compose down
-      - name: Add Keycloak to the existing application volume
-        run: |
-          docker compose up --build --wait --wait-timeout 150 keycloak
-          initial_identity=$(node tests/keycloak-smoke.mjs)
-          printf '%s\n' "$initial_identity"
-          docker compose run --rm --no-deps keycloak-db-init
-          docker compose up --wait --wait-timeout 150 --no-deps --force-recreate keycloak
-          restarted_identity=$(node tests/keycloak-smoke.mjs)
-          test "$initial_identity" = "$restarted_identity"
-          saved_booking=$(docker compose exec -T db psql -XAt -v ON_ERROR_STOP=1 \
-            -U room_booking -d room_booking \
-            -c "SELECT title FROM bookings WHERE employee_id = '00000000-0000-4000-8000-000000000006'")
-          test "$saved_booking" = 'Existing booking'
-          npm run test:db
-      - name: Verify infrastructure-only startup and full authentication on the existing volume
+          "${legacy_compose[@]}" down
+      - name: Verify infrastructure-only upgrade and preserved V1 state
         run: |
           npm run infra:up
           test -z "$(docker compose ps --all --services app)"
+          upgraded_identity=$(node tests/keycloak-smoke.mjs --session-reader)
+          test "$(cat "$RUNNER_TEMP/v1-identities.json")" = "$upgraded_identity"
+          subject=$(node -e 'console.log(JSON.parse(process.argv[1]).subjects[0])' "$upgraded_identity")
+          saved=$(docker compose exec -T db psql -XAt -v ON_ERROR_STOP=1 -v subject="$subject" \
+            -U room_booking -d room_booking <<'SQL'
+          SELECT count(*) FROM employees e JOIN bookings b ON b.employee_id = e.id
+          JOIN notifications n ON n.booking_id = b.id
+          WHERE e.id = '00000000-0000-4000-8000-000000000006' AND e.oidc_subject = :'subject'
+            AND e.oidc_issuer = 'http://localhost:8080/realms/room-booking'
+            AND b.title = 'Existing booking' AND n.read_at = '2026-01-01 00:00:00+00';
+          SELECT count(*) FROM app_sessions WHERE sid = 'legacy-session-fixture';
+          SELECT count(*) FROM oidc_login_attempts WHERE state = 'legacy-attempt-fixture';
+          SQL
+          )
+          test "$saved" = $'1\n0\n0'
+          npm run test:db
+      - name: Verify full authentication and directory after the upgrade
+        run: |
           docker compose up --build --wait --wait-timeout 150
           node tests/docker-smoke.mjs
           node tests/keycloak-smoke.mjs --session-reader

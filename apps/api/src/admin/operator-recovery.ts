@@ -23,6 +23,16 @@ function matches(actual: DirectoryUser, expected: DirectoryUser) {
     setEqual(actual.effectiveRoles, expected.effectiveRoles) && setEqual(actual.requiredActions, expected.requiredActions)
 }
 
+export function setupProgressMatches(actual: DirectoryUser, expected: DirectoryUser) {
+  if (matches(actual, expected)) return true
+  const setupActions = new Set(['VERIFY_EMAIL', 'UPDATE_PASSWORD'])
+  if (expected.emailVerified && !actual.emailVerified ||
+      actual.requiredActions.some(action => !expected.requiredActions.includes(action)) ||
+      expected.requiredActions.some(action => !actual.requiredActions.includes(action) && !setupActions.has(action)) ||
+      (!actual.emailVerified && expected.requiredActions.includes('VERIFY_EMAIL') && !actual.requiredActions.includes('VERIFY_EMAIL'))) return false
+  return matches(actual, { ...expected, emailVerified: actual.emailVerified, requiredActions: actual.requiredActions })
+}
+
 function desiredProfile(data: RecoveryData) {
   const { before, command } = data
   requireCondition(before && command.action !== 'create', 'Missing original identity snapshot.')
@@ -70,16 +80,18 @@ async function inspect(directory: KeycloakDirectory, repository: ManagementRepos
     : before ? await directory.get(before.local.subject) : null
   const local = operation.targetId ? await repository.localById(operation.targetId) : null
   const desired = command.action !== 'create' && before ? desiredProfile(data) : null
+  const setupSnapshot = command.action === 'create' ? data.created : command.action === 'credential-email' && command.purpose === 'setup' ? before?.provider : undefined
   return {
     operationId: operation.operationId, action: command.action, phase: operation.phase, state: operation.state,
     userId: operation.targetId, providerIdentityFound: !!current, providerRole: current?.role ?? null,
     providerEnabled: current?.enabled ?? null, localBlocked: local?.blocked ?? null,
     matchesBefore: !!(current && before && matches(current, before.provider)),
     matchesDesired: !!(current && desired && matches(current, desired)),
+    matchesSetupProgress: !!(current && setupSnapshot && emailOutcome(operation) !== 'failed' && setupProgressMatches(current, setupSnapshot)),
   }
 }
 
-async function resolve(directory: KeycloakDirectory, repository: ManagementRepository, operation: Operation,
+export async function resolveManagementOperation(directory: KeycloakDirectory, repository: ManagementRepository, operation: Operation,
   data: RecoveryData, issuer: string, result: 'complete' | 'fail', reason: string) {
   const { command, before } = data
   if (command.action === 'create') {
@@ -89,16 +101,20 @@ async function resolve(directory: KeycloakDirectory, repository: ManagementRepos
       requireCondition(!current && !operation.targetId && !data.subject, 'An identified creation must be reconciled, preserving its identity.')
       return repository.reconcile(operation, failed(operation, reason))
     }
-    requireCondition(current && current.enabled && !current.emailVerified && sameRoles(current, 'employee') &&
+    requireCondition(current && current.enabled && sameRoles(current, 'employee') &&
       current.firstName === command.firstName && current.lastName === command.lastName && current.email === command.email &&
-      current.requiredActions.includes('UPDATE_PASSWORD') && current.requiredActions.includes('VERIFY_EMAIL') &&
       (!data.subject || current.subject === data.subject), 'The created identity does not match the intended employee.')
+    const email = emailOutcome(operation)
+    const expected = data.created
+    requireCondition(expected
+      ? email === 'failed' ? matches(current, expected) : setupProgressMatches(current, expected)
+      : !current.emailVerified && current.requiredActions.includes('UPDATE_PASSWORD') && current.requiredActions.includes('VERIFY_EMAIL'),
+      'The created identity has an unexpected verification or password action state.')
     requireCondition((await directory.sessions(current.subject)).length === 0, 'End all affected provider sessions first.')
     const local = operation.targetId ? await repository.localById(operation.targetId) : await repository.bindCreated(operation, issuer, current.subject, true)
     requireCondition(local?.blocked && local.subject === current.subject && local.issuer === issuer, 'Local identity or access block does not match.')
     const active = await repository.activeOperation()
     requireCondition(active && active.internalId === operation.internalId, 'Active operation changed.')
-    const email = emailOutcome(operation)
     return repository.reconcile(active, { ...completed(active, reason, email), target: {
       id: local.id, generation: local.generation, role: 'employee', blocked: false, accessTransition: true, setupPending: true,
       emailUncertain: email === 'unknown', credentialEmailUntil: email === 'requested' ? new Date(Date.now() + 900_000) : null,
@@ -111,8 +127,9 @@ async function resolve(directory: KeycloakDirectory, repository: ManagementRepos
   requireCondition(local && local.issuer === issuer && local.subject === before.local.subject && current && !current.protected,
     'The local or provider identity is unavailable.')
   if (command.action === 'credential-email') {
-    requireCondition(matches(current, before.provider), 'The identity changed; verify and restore its expected state first.')
     const email = emailOutcome(operation)
+    requireCondition(command.purpose === 'setup' && email !== 'failed' ? setupProgressMatches(current, before.provider) : matches(current, before.provider),
+      'The identity changed; verify and restore its expected state first.')
     requireCondition((result === 'fail') === (email === 'failed'), 'An acknowledged or uncertain email must preserve its outcome.')
     const input = email === 'failed' ? failed(operation, reason) : completed(operation, reason, email)
     return repository.reconcile(operation, { ...input, target: { id: local.id, generation: local.generation,
@@ -164,7 +181,7 @@ async function main(args: string[]) {
     const [result, confirmation, reason] = rest
     requireCondition(rest.length === 3 && (result === 'complete' || result === 'fail') && confirmation === '--confirm-quiescence' && validReason(reason),
       'A resolution, quiescence and a non-sensitive reason are required.')
-    const updated = await resolve(directory, repository, operation, data, config.issuer.href, result, reason)
+    const updated = await resolveManagementOperation(directory, repository, operation, data, config.issuer.href, result, reason)
     console.log(JSON.stringify({ operationId: updated.operationId, userId: updated.targetId, state: updated.state }))
   } finally {
     await repository.onApplicationShutdown()

@@ -217,7 +217,7 @@ test('administrator sign-in requires Keycloak OTP and grants the protected acces
   assert.equal(access.status, 200)
   assert.equal(access.headers.get('cache-control'), 'no-store')
   assert.deepEqual(await access.json(), profile)
-  if (process.env.KEYCLOAK_DIRECTORY_ENABLED !== 'true') {
+  if (process.env.KEYCLOAK_DIRECTORY_ENABLED === 'false') {
     const directory = await client.visit(`${origin}/api/admin/users`)
     assert.equal(directory.status, 503)
     assert.equal(directory.headers.get('cache-control'), 'no-store')

@@ -41,9 +41,7 @@ function authorized(base, path, auth, method = 'GET', body) {
   }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
 }
 
-async function appAccessToken(user) {
-  const clientId = 'room-booking-app'
-  const callback = `${origin}/api/auth/callback`
+async function browserAccessToken(user, clientId, callback, clientSecret) {
   const verifier = randomBytes(32).toString('base64url')
   const state = randomUUID()
   const url = new URL(`${issuer}/protocol/openid-connect/auth`)
@@ -55,7 +53,7 @@ async function appAccessToken(user) {
   assert.equal(result.searchParams.get('state'), state)
   assert.ok(result.searchParams.get('code'))
   return token('room-booking', { grant_type: 'authorization_code', client_id: clientId,
-    client_secret: process.env.KEYCLOAK_CLIENT_SECRET ?? 'room_booking_client_dev', redirect_uri: callback,
+    ...(clientSecret ? { client_secret: clientSecret } : {}), redirect_uri: callback,
     code: result.searchParams.get('code'), code_verifier: verifier })
 }
 
@@ -65,7 +63,7 @@ function database() {
 }
 
 async function fixtureOwner(t) {
-  const prefix = `directory-live-${randomUUID()}`
+  const prefix = `directory-live-${randomUUID().replaceAll('-', '').slice(0, 24)}`
   const db = database()
   const subjects = new Set()
   const groups = new Set()
@@ -306,7 +304,8 @@ test('directory writer is limited to the explicit realm extension', { timeout: 1
   assert.ok([claims.aud].flat().includes('room-booking-directory-writer'))
   assert.deepEqual(claims.resource_access?.['room-booking-directory-writer']?.roles, ['directory-access'])
   const reader = await serviceToken('room-booking-session-reader', process.env.KEYCLOAK_SESSION_READER_SECRET ?? 'room_booking_session_reader_dev')
-  const employeeToken = await appAccessToken(office)
+  const employeeToken = await browserAccessToken(office, 'room-booking-app', `${origin}/api/auth/callback`,
+    process.env.KEYCLOAK_CLIENT_SECRET ?? 'room_booking_client_dev')
   const master = await operatorToken()
   const writerRequest = (path, method, body) => authorized(provider, path, writer, method, body)
 
@@ -317,14 +316,17 @@ test('directory writer is limited to the explicit realm extension', { timeout: 1
   const parts = writer.split('.')
   const forged = `${parts[0]}.${parts[1]}.${parts[2][0] === 'A' ? 'B' : 'A'}${parts[2].slice(1)}`
   assert.ok([401, 403].includes((await authorized(provider, '/users', forged)).status), 'An invalid bearer signature is denied')
+  assert.equal((await authorized(`${keycloak}/realms/master/room-booking-directory`, '/users', writer)).status, 404)
   assert.deepEqual((await responseJson(await writerRequest(`/users/${office.subject}`), 200)).directRoles, ['employee'])
   const collision = await responseJson(await writerRequest(`/users?username=${encodeURIComponent(unrelated.username)}`), 200)
   assert.equal(collision.length, 1)
   assert.equal(collision[0].protected, true)
+  assert.notEqual(collision[0].subject, unrelated.subject)
   assert.equal(collision[0].username, unrelated.username)
   assert.equal(collision[0].email, null)
   assert.equal(collision[0].firstName, null)
   assert.equal(collision[0].role, null)
+  assert.equal((await writerRequest(`/users?username=${encodeURIComponent(unrelated.username)}&email=${encodeURIComponent(unrelated.email)}`)).status, 400)
   // The raw Admin API must deny both reads and privileged writes by the writer.
   const adminRequests = [
     ['/users', 'GET'], [`/users/${office.subject}`, 'GET'], [`/users/${office.subject}/credentials`, 'GET'],
@@ -407,6 +409,24 @@ test('directory writer is limited to the explicit realm extension', { timeout: 1
   assert.equal(profile.email, office.email)
   assert.equal((await responseJson(await writerRequest(`/users/${office.subject}`), 200)).role, 'employee')
 
+  const accountToken = await browserAccessToken(office, 'account-console', `${issuer}/account/`)
+  const account = `${issuer}/account`
+  const accountProfile = await request(account, { headers: { Authorization: `Bearer ${accountToken}`, Accept: 'application/json' } })
+  assert.equal(accountProfile.status, 200, 'The interactive account token must have genuine self-service access')
+  const selfEdit = await request(account, { method: 'POST', headers: { Authorization: `Bearer ${accountToken}`,
+    'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({
+    username: `${office.username}-changed`, firstName: 'Directory', lastName: 'office', email: `${fixtures.prefix}-changed@example.test`,
+  }) })
+  assert.ok([200, 204, 400, 403].includes(selfEdit.status))
+  assert.equal((await fixtures.find(office.username)).email, office.email, 'Self-service must not change identity or mailbox')
+
+  assert.equal((await fixtures.operator(`/users/${office.subject}`, 'PUT', { enabled: false })).status, 204)
+  assert.equal((await writerRequest(`/users/${office.subject}/credential-email`, 'POST', { purpose: 'reset' })).status, 403)
+  assert.equal((await fixtures.operator(`/users/${office.subject}`, 'PUT', { enabled: true, emailVerified: false })).status, 204)
+  assert.equal((await writerRequest(`/users/${office.subject}/credential-email`, 'POST', { purpose: 'reset' })).status, 403)
+  assert.equal((await writerRequest(`/users/${office.subject}/role`, 'PUT', { role: 'administrator', assigned: true })).status, 403)
+  assert.equal((await fixtures.operator(`/users/${office.subject}`, 'PUT', { emailVerified: true })).status, 204)
+
   // Keycloak must also reject an already-issued, correctly signed token after
   // the dedicated role is removed from the linked service account.
   const role = await responseJson(await fixtures.operator(`/clients/${writerClient.id}/roles/directory-access`), 200)
@@ -423,6 +443,45 @@ test('directory writer is limited to the explicit realm extension', { timeout: 1
   }
   const restored = await serviceToken('room-booking-directory-writer', writerSecret)
   assert.equal((await authorized(provider, '/users?first=0&max=1', restored)).status, 200)
+
+  const clientPath = `/clients/${writerClient.id}`
+  try {
+    assert.equal((await fixtures.operator(clientPath, 'PUT', { enabled: false })).status, 204)
+    assert.ok([401, 403].includes((await authorized(provider, '/users', restored)).status))
+    const disabledToken = await request(`${issuer}/protocol/openid-connect/token`, {
+      method: 'POST', body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'room-booking-directory-writer', client_secret: writerSecret }),
+    })
+    assert.ok([400, 401, 403].includes(disabledToken.status))
+  } finally {
+    assert.equal((await fixtures.operator(clientPath, 'PUT', { enabled: true })).status, 204)
+  }
+  const writerConfiguration = await responseJson(await fixtures.operator(clientPath), 200)
+  const protocolMappers = await responseJson(await fixtures.operator(`${clientPath}/protocol-mappers/models`), 200)
+  const audienceMapper = protocolMappers.find(mapper => mapper.name === 'Room Booking directory audience')
+  assert.ok(audienceMapper)
+  const audiencePath = `${clientPath}/protocol-mappers/models/${audienceMapper.id}`
+  try {
+    assert.equal((await fixtures.operator(audiencePath, 'PUT', { ...audienceMapper,
+      config: { ...audienceMapper.config, 'included.client.audience': 'room-booking-app' } })).status, 204)
+    const wrongAudience = await serviceToken('room-booking-directory-writer', writerSecret)
+    const wrongClaims = JSON.parse(Buffer.from(wrongAudience.split('.')[1], 'base64url'))
+    assert.ok(![wrongClaims.aud].flat().includes('room-booking-directory-writer'))
+    assert.ok([401, 403].includes((await authorized(provider, '/users', wrongAudience)).status))
+  } finally {
+    assert.equal((await fixtures.operator(audiencePath, 'PUT', audienceMapper)).status, 204)
+  }
+  try {
+    assert.equal((await fixtures.operator(clientPath, 'PUT', { attributes: { ...writerConfiguration.attributes,
+      'access.token.lifespan': '1' } })).status, 204)
+    const shortLife = await serviceToken('room-booking-directory-writer', writerSecret)
+    const shortClaims = JSON.parse(Buffer.from(shortLife.split('.')[1], 'base64url'))
+    assert.ok(shortClaims.exp - shortClaims.iat <= 1)
+    await delay(2100)
+    assert.ok([401, 403].includes((await authorized(provider, '/users', shortLife)).status))
+  } finally {
+    assert.equal((await fixtures.operator(clientPath, 'PUT', { attributes: writerConfiguration.attributes })).status, 204)
+  }
+  assert.equal((await authorized(provider, '/users?first=0&max=1', await serviceToken('room-booking-directory-writer', writerSecret))).status, 200)
 })
 
 test('real administrator API manages account lifecycle, preserves data and delivers Keycloak emails', { timeout: 180_000 }, async t => {

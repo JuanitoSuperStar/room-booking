@@ -79,7 +79,9 @@ public final class DirectoryResource {
             || !writer.getId().equals(principal.getServiceAccountClientLink()) || role == null || role.isComposite()
             || !principal.hasDirectRole(role) || access == null || !access.isUserInRole(ACCESS_ROLE)) throw new ForbiddenException();
         ClientModel management = realm.getClientByClientId("realm-management");
-        if (management == null || management.getRolesStream().anyMatch(principal::hasRole)) throw new ForbiddenException();
+        ClientModel application = realm.getClientByClientId(APPLICATION);
+        if (management == null || application == null || management.getRolesStream().anyMatch(principal::hasRole)
+            || application.getRolesStream().anyMatch(principal::hasRole)) throw new ForbiddenException();
     }
 
     private record Account(UserModel user, List<String> direct, List<String> effective, String role,
@@ -119,7 +121,7 @@ public final class DirectoryResource {
         var result = new LinkedHashMap<String, Object>();
         UserModel user = account.user();
         boolean hidden = account.protectedAccount();
-        result.put("subject", user.getId());
+        result.put("subject", hidden ? "protected" : user.getId());
         result.put("username", hidden ? (lookupUsername == null ? "protected" : lookupUsername) : user.getUsername());
         result.put("firstName", hidden ? null : user.getFirstName());
         result.put("lastName", hidden ? null : user.getLastName());
@@ -142,6 +144,7 @@ public final class DirectoryResource {
             || query.values().stream().anyMatch(values -> values.size() != 1)) throw invalid();
         String username = query.getFirst("username");
         String email = query.getFirst("email");
+        if (username != null && email != null) throw invalid();
         if (username != null && (username.isBlank() || username.length() > 254) || email != null && (email.isBlank() || email.length() > 254)) throw invalid();
         int first = queryInt(query.getFirst("first"), 0, 0, Integer.MAX_VALUE);
         int max = queryInt(query.getFirst("max"), 100, 1, 100);
@@ -395,7 +398,16 @@ public final class DirectoryResource {
         } catch (NumberFormatException e) { throw invalid(); }
     }
 
-    private static Response ok(Object value) { return Response.ok(value).header("Cache-Control", "no-store").build(); }
+    private static Response ok(Object value) {
+        try {
+            // Keycloak's default response serializer omits null map values.
+            // Preserve the extension's explicit nullable directory fields.
+            return Response.ok(JSON.writeValueAsString(value), MediaType.APPLICATION_JSON_TYPE)
+                .header("Cache-Control", "no-store").build();
+        } catch (IOException error) {
+            throw unavailable();
+        }
+    }
     private static Response done() { return Response.noContent().header("Cache-Control", "no-store").build(); }
     private static BadRequestException invalid() { return new BadRequestException("Invalid directory request"); }
     private static WebApplicationException conflict() { return new WebApplicationException("Identity conflict", 409); }

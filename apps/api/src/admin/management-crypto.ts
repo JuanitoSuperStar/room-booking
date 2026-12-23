@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import type { AdminCommand } from './admin-contract'
+import type { DirectoryUser } from './keycloak-directory'
 import type { ManagedUser } from './user-policy'
 
-export type RecoveryData = { command: AdminCommand; before?: ManagedUser; subject?: string }
+export type RecoveryData = { command: AdminCommand; before?: ManagedUser; subject?: string; created?: DirectoryUser }
 
 export function sealRecovery(key: Buffer, data: RecoveryData) {
   const iv = randomBytes(12)

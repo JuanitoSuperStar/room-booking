@@ -5,7 +5,7 @@ const vite = 'http://localhost:5173'
 const realm = '/admin/realms/room-booking'
 const clientId = 'room-booking-app'
 
-const directoryEnabled = process.env.KEYCLOAK_DIRECTORY_ENABLED === 'true'
+const directoryEnabled = (process.env.KEYCLOAK_DIRECTORY_ENABLED ?? 'true') === 'true'
 
 async function request(path, options = {}) {
   const response = await fetch(keycloak + path, {
@@ -178,7 +178,11 @@ async function configureWriter() {
   }
   const secret = process.env.KEYCLOAK_DIRECTORY_WRITER_SECRET
   if (!secret) throw new Error('KEYCLOAK_DIRECTORY_WRITER_SECRET is required.')
-  if (secret === readerSecret || secret === process.env.KEYCLOAK_CLIENT_SECRET) throw new Error('The directory writer requires a separate client secret.')
+  const appCredential = await json(`${clientPath}/client-secret`)
+  if (typeof appCredential.value !== 'string' || !appCredential.value ||
+    [readerSecret, process.env.KEYCLOAK_CLIENT_SECRET, appCredential.value].includes(secret)) {
+    throw new Error('The directory writer requires a separate client secret.')
+  }
   const configuration = {
     clientId: id, enabled: false, protocol: 'openid-connect', publicClient: false,
     clientAuthenticatorType: 'client-secret', secret, serviceAccountsEnabled: true,

@@ -5,6 +5,8 @@ import { Pool } from 'pg'
 import { DirectoryProviderError } from '../apps/api/dist/admin/keycloak-directory.js'
 import { ManagementRepository } from '../apps/api/dist/admin/management-repository.js'
 import { UserManagementService } from '../apps/api/dist/admin/user-management.service.js'
+import { resolveManagementOperation } from '../apps/api/dist/admin/operator-recovery.js'
+import { openRecovery, sealRecovery } from '../apps/api/dist/admin/management-crypto.js'
 
 function identity(username, role = 'employee') {
   const roles = role === 'administrator' ? ['administrator', 'employee'] : ['employee']
@@ -24,29 +26,45 @@ class TestDirectory {
   async findByUsername(username) { return structuredClone([...this.users.values()].filter(user => user.username === username)) }
   async findByEmail(email) { return structuredClone([...this.users.values()].filter(user => user.email === email)) }
   async sessions(id) { return this.online.get(id) ?? [] }
-  async logout(id) { this.online.delete(id) }
+  failAt(action, stage) {
+    if (this.fault?.action === action && this.fault.stage === stage) throw new DirectoryProviderError(this.fault.kind ?? 'ambiguous')
+  }
+  async logout(id) {
+    this.failAt('logout', 'before')
+    this.online.delete(id)
+    this.failAt('logout', 'after')
+  }
   async createDisabled(input) {
+    this.failAt('create', 'before')
     const user = { ...input, subject: randomUUID(), enabled: false, emailVerified: false,
       role: null, directRoles: [], effectiveRoles: [], requiredActions: ['VERIFY_EMAIL', 'UPDATE_PASSWORD'], protected: false }
     this.users.set(user.subject, user)
+    this.failAt('create', 'after')
     return user.subject
   }
   async assignRole(id, role, assigned) {
+    this.failAt('role', 'before')
     const user = this.users.get(id)
     const roles = new Set(user.directRoles)
     if (assigned) roles.add(role)
     else roles.delete(role)
     user.directRoles = user.effectiveRoles = [...roles].sort()
     user.role = roles.has('administrator') ? 'administrator' : 'employee'
+    this.failAt('role', 'after')
   }
   async update(id, patch) {
+    const action = 'enabled' in patch ? 'status' : 'profile'
+    this.failAt(action, 'before')
     if (this.rejectUpdate) throw new DirectoryProviderError('rejected', 403)
     if (this.beforeUpdate) await this.beforeUpdate()
     Object.assign(this.users.get(id), patch)
+    this.failAt(action, 'after')
     if (this.ambiguousUpdate) throw new DirectoryProviderError('ambiguous')
   }
   async credentialEmail(id, purpose) {
+    this.failAt('credential-email', 'before')
     this.emails.push({ id, purpose })
+    this.failAt('credential-email', 'after')
     if (this.ambiguousEmail) throw new DirectoryProviderError('ambiguous')
   }
 }
@@ -60,6 +78,7 @@ test('management transactions, policy, idempotency, audit and ambiguous provider
   const owner = new Pool({ connectionString: ownerUrl })
   process.env.DATABASE_URL = process.env.TEST_RUNTIME_DATABASE_URL ?? runtimeUrl.href
   const repository = new ManagementRepository()
+  const secondRepository = new ManagementRepository()
   process.env.DATABASE_URL = ownerUrl
   const issuer = `https://directory-test.example.test/${randomUUID()}`
   const admin = identity('admin-one', 'administrator')
@@ -67,17 +86,23 @@ test('management transactions, policy, idempotency, audit and ambiguous provider
   const otherAdmin = identity('admin-two', 'administrator')
   const directory = new TestDirectory([admin, target, otherAdmin])
   const service = new UserManagementService({ directoryEnabled: true, operationKey: Buffer.alloc(32, 42).toString('base64') }, directory, repository)
+  const secondService = new UserManagementService({ directoryEnabled: true, operationKey: Buffer.alloc(32, 42).toString('base64') }, directory, secondRepository)
   try {
     const locals = await repository.inventory(issuer, [admin.subject, target.subject, otherAdmin.subject])
     const id = subject => locals.find(user => user.subject === subject).id
     const actor = { employeeId: id(admin.subject), role: 'administrator', sessionId: randomUUID(), generation: 0,
       issuer, subject: admin.subject, providerSid: randomUUID(), expiresAt: Date.now() + 60_000 }
+    const otherActor = { ...actor, employeeId: id(otherAdmin.subject), subject: otherAdmin.subject,
+      sessionId: randomUUID(), providerSid: randomUUID() }
     await owner.query(`UPDATE employees SET access_role = 'administrator', last_admin_generation = access_generation,
       last_verified_sign_in_at = clock_timestamp() WHERE id = ANY($1::uuid[])`, [[actor.employeeId, id(otherAdmin.subject)]])
     await owner.query(`UPDATE employees SET access_role = 'employee', last_verified_sign_in_at = clock_timestamp() WHERE id = $1`, [id(target.subject)])
     await owner.query("INSERT INTO app_sessions (sid, sess, expire) VALUES ($1, $2, clock_timestamp() + interval '1 minute')", [actor.sessionId,
       { employeeId: actor.employeeId, issuer, subject: actor.subject, generation: 0, expiresAt: actor.expiresAt, verified: true }])
     directory.online.set(actor.subject, [actor.providerSid])
+    await owner.query("INSERT INTO app_sessions (sid, sess, expire) VALUES ($1, $2, clock_timestamp() + interval '1 minute')", [otherActor.sessionId,
+      { employeeId: otherActor.employeeId, issuer, subject: otherActor.subject, generation: 0, expiresAt: otherActor.expiresAt, verified: true }])
+    directory.online.set(otherActor.subject, [otherActor.providerSid])
     const list = await service.list(actor, { page: 1, pageSize: 20 })
     assert.equal(list.total, 3)
     assert.equal((await service.list(actor, { page: 1, pageSize: 20, role: 'employee' })).total, 1)
@@ -91,6 +116,10 @@ test('management transactions, policy, idempotency, audit and ambiguous provider
     assert.equal(result.status, 200)
     assert.equal((await detail()).firstName, 'Updated')
     assert.deepEqual(await service.command(actor, key, changeName), result)
+    directory.users.get(admin.subject).protected = true
+    await assert.rejects(service.operation(actor, key), { code: 'AUTHENTICATION_REQUIRED' })
+    await assert.rejects(service.command(actor, key, changeName), { code: 'AUTHENTICATION_REQUIRED' })
+    directory.users.get(admin.subject).protected = false
     await assert.rejects(service.command(actor, key, { ...changeName, firstName: 'Different' }), { code: 'IDEMPOTENCY_CONFLICT' })
     result = await service.command(actor, randomUUID(), changeName)
     assert.equal(result.body.code, 'STALE_USER')
@@ -198,10 +227,13 @@ test('management transactions, policy, idempotency, audit and ambiguous provider
       await Promise.race([dispatched, delayed.then(result => { throw new Error(`Provider write did not dispatch (${result.status}).`) })])
       const pending = await repository.activeOperation()
       assert.equal(pending.operationId, delayedKey)
+      const competing = { action: 'status', userId: actor.employeeId, version: (await secondService.detail(otherActor, actor.employeeId)).version,
+        enabled: false, reason: 'Competing administrator change' }
+      await assert.rejects(secondService.command(otherActor, randomUUID(), competing), { code: 'CHANGE_IN_PROGRESS' })
       await owner.query("UPDATE management_operations SET lease_until = clock_timestamp() - interval '1 second' WHERE internal_id = $1", [pending.internalId])
       assert.deepEqual(await repository.recoverAbandoned(), { failed: 0, needsReview: 1 })
       assert.equal((await repository.localById(employeeId)).blocked, true)
-      await assert.rejects(service.command(actor, randomUUID(), create), { code: 'CHANGE_IN_PROGRESS' })
+      await assert.rejects(secondService.command(otherActor, randomUUID(), competing), { code: 'CHANGE_IN_PROGRESS' })
     } finally {
       release()
     }
@@ -215,6 +247,140 @@ test('management transactions, policy, idempotency, audit and ambiguous provider
       target: { id: employeeId, generation: local.generation, role: 'employee', blocked: false, accessTransition: true },
       reason: 'Confirmed delayed write and provider quiescence' })
     assert.equal((await repository.localById(employeeId)).blocked, false)
+
+    // Recover an interrupted invitation after the employee has already acted
+    // on the delivered message. Preserve the identity and email uncertainty.
+    const recoveryKey = Buffer.alloc(32, 42)
+    const recoveredCreate = { ...create, username: 'recovered-employee', email: 'recovered@example.test' }
+    const reservation = await repository.reserve(actor, { operationId: randomUUID(), fingerprint: 'create-recovery',
+      action: 'create', targetId: null, encryptedPayload: sealRecovery(recoveryKey, { command: recoveredCreate }) })
+    const op = reservation.operation
+    await repository.prepare(op, actor, null, { block: false })
+    const subject = await directory.createDisabled({ username: recoveredCreate.username, email: recoveredCreate.email,
+      firstName: recoveredCreate.firstName, lastName: recoveredCreate.lastName, marker: op.marker })
+    await directory.assignRole(subject, 'employee', true)
+    const bound = await repository.bindCreated(op, issuer, subject)
+    await directory.update(subject, { enabled: true })
+    const recoveryData = { command: recoveredCreate, subject, created: await directory.get(subject) }
+    await repository.phase(op, 'dispatching:credential-email', bound.id, sealRecovery(recoveryKey, recoveryData))
+    await owner.query("UPDATE management_operations SET lease_until = clock_timestamp() - interval '1 second' WHERE internal_id = $1", [op.internalId])
+    await repository.recoverAbandoned()
+    const abandonedCreate = await repository.activeOperation()
+    await directory.update(subject, { emailVerified: true, requiredActions: ['CONFIGURE_TOTP'] })
+    await assert.rejects(resolveManagementOperation(directory, repository, abandonedCreate, recoveryData, issuer, 'complete', 'Verified test recovery'),
+      /unexpected verification or password action state/)
+    await directory.update(subject, { requiredActions: [] })
+    const reconciledCreate = await resolveManagementOperation(directory, repository, abandonedCreate, recoveryData, issuer, 'complete', 'Verified test recovery')
+    assert.equal(reconciledCreate.receipt.email, 'unknown')
+    const recoveredLocal = await repository.localById(bound.id)
+    assert.equal(recoveredLocal.blocked, false)
+    assert.equal(recoveredLocal.setupPending, true)
+    assert.equal(recoveredLocal.emailUncertain, true)
+
+    const resendLocal = await repository.localById(createdId)
+    const resendTarget = await directory.get(resendLocal.subject)
+    const resendIntent = { action: 'credential-email', userId: createdId, version: 'test-version', purpose: 'setup', reason: 'Recover resend test' }
+    const resendData = { command: resendIntent, before: { local: resendLocal, provider: resendTarget } }
+    const resend = (await repository.reserve(actor, { operationId: randomUUID(), fingerprint: 'resend-recovery',
+      action: resendIntent.action, targetId: createdId, encryptedPayload: sealRecovery(recoveryKey, resendData) })).operation
+    await repository.prepare(resend, actor, { id: createdId, generation: resendLocal.generation, revision: resendLocal.revision,
+      blocked: resendLocal.blocked }, { block: false })
+    await repository.phase(resend, 'dispatching:credential-email', createdId)
+    await owner.query("UPDATE management_operations SET lease_until = clock_timestamp() - interval '1 second' WHERE internal_id = $1", [resend.internalId])
+    await repository.recoverAbandoned()
+    await directory.update(resendLocal.subject, { emailVerified: true, requiredActions: [] })
+    const reconciledResend = await resolveManagementOperation(directory, repository, await repository.activeOperation(), resendData,
+      issuer, 'complete', 'Verified completed setup actions')
+    assert.equal(reconciledResend.receipt.email, 'unknown')
+    assert.equal((await repository.localById(createdId)).emailUncertain, true)
+
+    // Exercise the uncertainty boundary at every write in provisioning. The
+    // operator either proves that no identity exists or preserves the exact
+    // marked identity while completing the still-missing provider steps.
+    for (const action of ['create', 'role', 'status']) {
+      for (const stage of ['before', 'after']) {
+        const command = { ...create, username: `fault-${action}-${stage}`, email: `fault-${action}-${stage}@example.test` }
+        const operationId = randomUUID()
+        directory.fault = { action, stage }
+        const outcome = await service.command(actor, operationId, command)
+        directory.fault = undefined
+        assert.equal(outcome.status, 202)
+        assert.equal(outcome.body.state, 'needs_review')
+        const operation = await repository.activeOperation()
+        const recovery = openRecovery(recoveryKey, operation.encryptedPayload)
+        const [user] = await directory.findByUsername(command.username)
+        if (user) {
+          assert.equal(user.marker, operation.marker)
+          if (operation.targetId) assert.equal((await repository.localById(operation.targetId)).blocked, true)
+          else assert.equal(user.enabled, false)
+          await assert.rejects(resolveManagementOperation(directory, repository, operation, recovery, issuer, 'fail', 'Verified test failure'),
+            /must be reconciled/)
+          if (user.role === null) await directory.assignRole(user.subject, 'employee', true)
+          if (!user.enabled) await directory.update(user.subject, { enabled: true })
+          const recovered = await resolveManagementOperation(directory, repository, operation, recovery, issuer, 'complete', 'Verified partial creation')
+          assert.equal(recovered.receipt.email, 'failed')
+          assert.equal((await repository.localById(recovered.targetId)).setupPending, true)
+          assert.equal((await service.command(actor, operationId, command)).status, 201)
+          assert.equal((await directory.findByUsername(command.username)).length, 1)
+        } else {
+          assert.equal(action, 'create')
+          assert.equal(stage, 'before')
+          await resolveManagementOperation(directory, repository, operation, recovery, issuer, 'fail', 'Verified no provider identity')
+          assert.equal((await service.command(actor, operationId, command)).status, 503)
+        }
+      }
+    }
+
+    for (const stage of ['before', 'after']) {
+      const edit = { action: 'profile', userId: employeeId, version: (await detail()).version, firstName: `Profile ${stage}` }
+      directory.fault = { action: 'profile', stage }
+      const editId = randomUUID()
+      assert.equal((await service.command(actor, editId, edit)).status, 202)
+      directory.fault = undefined
+      const operation = await repository.activeOperation()
+      const recovery = openRecovery(recoveryKey, operation.encryptedPayload)
+      assert.equal((await repository.localById(employeeId)).blocked, false)
+      await resolveManagementOperation(directory, repository, operation, recovery, issuer, stage === 'before' ? 'fail' : 'complete', 'Verified profile state')
+      assert.equal((await service.command(actor, editId, edit)).status, stage === 'before' ? 503 : 200)
+
+      const promotion = { ...roleChange, version: (await detail()).version }
+      directory.fault = { action: 'role', stage }
+      const promotionId = randomUUID()
+      assert.equal((await service.command(actor, promotionId, promotion)).status, 202)
+      directory.fault = undefined
+      const promotionOperation = await repository.activeOperation()
+      assert.equal((await repository.localById(employeeId)).blocked, true)
+      await resolveManagementOperation(directory, repository, promotionOperation, openRecovery(recoveryKey, promotionOperation.encryptedPayload),
+        issuer, stage === 'before' ? 'fail' : 'complete', 'Verified role state')
+      assert.equal((await service.command(actor, promotionId, promotion)).status, stage === 'before' ? 503 : 200)
+      if (stage === 'after') {
+        assert.equal((await service.command(actor, randomUUID(), { ...promotion, role: 'employee', version: (await detail()).version })).status, 200)
+      }
+
+      directory.online.set(target.subject, ['session-before-logout'])
+      const deactivate = { ...disable, version: (await detail()).version }
+      directory.fault = { action: 'logout', stage }
+      const disableId = randomUUID()
+      assert.equal((await service.command(actor, disableId, deactivate)).status, 202)
+      directory.fault = undefined
+      const logoutOperation = await repository.activeOperation()
+      const logoutRecovery = openRecovery(recoveryKey, logoutOperation.encryptedPayload)
+      assert.equal((await repository.localById(employeeId)).blocked, true)
+      if (stage === 'before') {
+        await assert.rejects(resolveManagementOperation(directory, repository, logoutOperation, logoutRecovery, issuer, 'complete', 'Verified disable state'),
+          /end all affected provider sessions/)
+        await directory.logout(target.subject)
+      }
+      await resolveManagementOperation(directory, repository, logoutOperation, logoutRecovery, issuer, 'complete', 'Verified provider logout')
+      assert.equal((await service.command(actor, disableId, deactivate)).status, 200)
+      assert.equal((await service.command(actor, randomUUID(), { ...deactivate, enabled: true, version: (await detail()).version })).status, 200)
+    }
+    directory.fault = { action: 'credential-email', stage: 'before', kind: 'rejected' }
+    const mailFailure = await service.command(actor, randomUUID(), { action: 'credential-email', userId: employeeId,
+      purpose: 'reset', version: (await detail()).version, reason: 'Provider rejected email' })
+    directory.fault = undefined
+    assert.equal(mailFailure.status, 502)
+    assert.equal(mailFailure.body.code, 'EMAIL_REQUEST_FAILED')
 
     const audit = await owner.query('SELECT event, details FROM management_audit WHERE actor_id = $1 ORDER BY created_at', [actor.employeeId])
     assert.ok(audit.rows.some(row => row.event === 'intent'))
@@ -230,7 +396,7 @@ test('management transactions, policy, idempotency, audit and ambiguous provider
       await runtime.end()
     }
   } finally {
-    await repository.onApplicationShutdown()
+    await Promise.all([repository.onApplicationShutdown(), secondRepository.onApplicationShutdown()])
     await owner.query(`UPDATE management_coordination SET active_operation = NULL WHERE active_operation IN
       (SELECT internal_id FROM management_operations WHERE actor_id IN (SELECT id FROM employees WHERE oidc_issuer = $1))`, [issuer])
     await owner.query(`DELETE FROM management_audit WHERE operation_id IN

@@ -204,7 +204,7 @@ export class UserManagementService implements OnModuleInit, OnApplicationShutdow
     try {
       await this.repository.recoverAbandoned()
       const operation = await this.repository.getOperation(actor.employeeId, operationId)
-      await this.repository.assertActor(actor)
+      await this.liveActor(actor)
       if (!operation) throw new AdminError('OPERATION_NOT_FOUND')
       return operation.receipt ?? receipt(operation, operation.state)
     } catch (error) { throw adminError(error) }
@@ -214,6 +214,7 @@ export class UserManagementService implements OnModuleInit, OnApplicationShutdow
     if (!this.config.directoryEnabled) throw new AdminError('IDENTITY_UNAVAILABLE')
     let reservation: Awaited<ReturnType<ManagementRepository['reserve']>>
     try {
+      await this.liveActor(actor)
       await this.repository.recoverAbandoned()
       reservation = await this.repository.reserve(actor, {
         operationId, fingerprint: this.fingerprint(command), action: command.action,
@@ -346,9 +347,10 @@ export class UserManagementService implements OnModuleInit, OnApplicationShutdow
     execution.accessTransition = true
     await this.liveActor(actor)
     await execution.write('enable-created', () => this.directory.update(subject, { enabled: true }))
-    await this.verify(subject, user => sameRoles(user, 'employee') && user.enabled && user.marker === execution.operation.marker &&
+    const created = await this.verify(subject, user => sameRoles(user, 'employee') && user.enabled && user.marker === execution.operation.marker &&
       user.username === command.username && user.firstName === command.firstName && user.lastName === command.lastName &&
-      user.email === command.email && !user.emailVerified)
+      user.email === command.email && !user.emailVerified && ['VERIFY_EMAIL', 'UPDATE_PASSWORD'].every(action => user.requiredActions.includes(action)))
+    await execution.phase('enabled-identity', execution.prepared.id, { command, subject, created })
     await this.liveActor(actor)
     const email = await this.sendEmail(execution, subject, 'setup')
     return this.complete(execution, 201, email, execution.finalTarget({

@@ -54,7 +54,7 @@ export function readAuthConfig(): AuthConfig {
     }
   }
   if (sessionSecret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters.')
-  const directoryEnabled = process.env.KEYCLOAK_DIRECTORY_ENABLED === 'true'
+  const directoryEnabled = (process.env.KEYCLOAK_DIRECTORY_ENABLED ?? 'true') === 'true'
   const operationKey = directoryEnabled ? required('KEYCLOAK_OPERATION_KEY') : process.env.KEYCLOAK_OPERATION_KEY ?? ''
   if (operationKey && (Buffer.from(operationKey, 'base64').length !== 32 || Buffer.from(operationKey, 'base64').toString('base64') !== operationKey)) {
     throw new Error('KEYCLOAK_OPERATION_KEY must be a base64-encoded 32-byte key.')
