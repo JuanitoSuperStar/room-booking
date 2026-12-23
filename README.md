@@ -27,7 +27,7 @@ docker compose up --build
 - [OpenAPI JSON](http://localhost:3000/api/openapi.json)
 - [Keycloak demo account console](http://localhost:8080/realms/room-booking/account/)
 
-Compose starts the application, PostgreSQL, and Keycloak and applies the application database migrations and seeds the three meeting rooms. Copy `.env.example` to `.env` to override ports or local credentials. Run `docker compose down` to stop the services.
+Compose starts the application, PostgreSQL, Keycloak and Mailpit, applies the application database migrations and seeds the three meeting rooms. Copy `.env.example` to `.env` to override ports or local credentials. Run `docker compose down` to stop the services.
 
 ### Try sign-in and sign-out
 
@@ -45,18 +45,18 @@ Use the [web app](http://localhost:3000) with a preconfigured development accoun
 4. Open **Employee account** and select **Sign out**. [The protected profile endpoint](http://localhost:3000/api/auth/me) now returns HTTP 401. Sign in as `employee-two` and return to the same room and date. The reserved time shows as occupied and its booking details remain private.
 5. Sign out and return as `employee-one`. In My bookings, open your reservation, select **Cancel booking**, and confirm before the start time. Follow **View released time** to the available slot, then open Notifications to see the cancellation event. [See the cancellation confirmation dialog](docs/screenshots/cancellation.jpg).
 
-For administrator access, sign out and sign in as `office-admin`. Complete the Keycloak OTP authenticator enrollment on first use and use the generated code at sign-in. The sidebar now includes **Administration / Users & roles**. The protected [administrator access endpoint](http://localhost:3000/api/admin/access) returns the verified role and permissions. An employee receives HTTP 403. The user directory and account management commands are tracked in #37 and #38.
+For administrator access, sign out and sign in as `office-admin`. Complete the Keycloak OTP authenticator enrollment on first use and use the generated code at sign-in. The sidebar now includes **Administration / Users & roles**. The protected [administrator access endpoint](http://localhost:3000/api/admin/access) returns the verified role and permissions. An employee receives HTTP 403. The [user directory API contract](docs/api/user-management.md) describes the administration endpoints. The interactive administration screen is planned in #38.
 
 The agenda retains the selected room and date in the URL when you refresh or share its link. Bookings belong to the authenticated employee and cannot overlap in the same room.
 
 ### Local Keycloak
 
-Keycloak uses its own database and role within the Compose PostgreSQL service. The bootstrap service can run again on an existing volume and keeps application records. Start just PostgreSQL and Keycloak with `docker compose up --wait keycloak`.
+Keycloak uses its own database and role within the Compose PostgreSQL service. The bootstrap service can run again on an existing volume and keeps application records. Start just the identity infrastructure with `docker compose up --build --wait keycloak`.
 Custom PostgreSQL roles that connect to the application database need an explicit `CONNECT` grant on `room_booking`.
 
-The Compose image runs in development mode with loopback-only HTTP. The Keycloak configuration service reconciles the app client, roles, direct role mapper, user profile, administrator MFA flow and a read-only session reader on both new and existing realms. It provisions the development administrator on the first run. The setup validates the existing administrator binding without overwriting account changes. Use `KEYCLOAK_DEV_ADMIN_ENABLED=false` for environments provisioned by an identity operator. The NestJS runtime uses the separate non-superuser `room_booking_app` database role.
+The Compose image runs in development mode with loopback-only HTTP. The Keycloak configuration service reconciles the app client, roles, direct role mapper, user profile, administrator MFA flow, read-only session reader and directory extension writer on both new and existing realms. It provisions the development administrator on the first run. The setup validates the existing administrator binding without overwriting account changes. Use `KEYCLOAK_DEV_ADMIN_ENABLED=false` for environments provisioned by an identity operator. The NestJS runtime uses the separate non-superuser `room_booking_app` database role.
 
-Choose credentials before the first start. Set `KEYCLOAK_SESSION_READER_SECRET` and `KEYCLOAK_OFFICE_ADMIN_PASSWORD` using the local environment or deployment secret store. The application runtime receives the reader secret, while bootstrap credentials stay in the configuration job. After upgrading V1, run the infrastructure startup or full Compose workflow to apply the migration and Keycloak reconciliation, then sign in again. Existing employee identities, bookings and notifications are preserved. Existing database role passwords, Keycloak user passwords and the interactive client secret persist across restarts. Update those values in PostgreSQL or Keycloak before changing the corresponding local setting on an initialized volume. The configuration job reconciles the session reader secret from the configured environment on each run.
+Choose credentials before the first start. Set `KEYCLOAK_SESSION_READER_SECRET`, `KEYCLOAK_DIRECTORY_WRITER_SECRET`, `KEYCLOAK_OPERATION_KEY` and `KEYCLOAK_OFFICE_ADMIN_PASSWORD` using the local environment or deployment secret store. The application runtime receives the reader and writer secrets and the operation key, while bootstrap credentials stay in the configuration job. After upgrading V1, run the infrastructure startup or full Compose workflow to apply the migration and Keycloak reconciliation, then sign in again. Existing employee identities, bookings and notifications are preserved. Existing database role passwords, Keycloak user passwords and the interactive client secret persist across restarts. Update those values in PostgreSQL or Keycloak before changing the corresponding local setting on an initialized volume. The configuration job reconciles the service client secrets from the configured environment on each run.
 
 ## Preview the frontend without Docker
 
@@ -84,7 +84,7 @@ npm ci
 npm run infra:up
 ```
 
-The command starts PostgreSQL and Keycloak, applies the database migrations, seeds the meeting rooms, and configures the app's database role and Keycloak client.
+The command starts PostgreSQL, Keycloak and the local Mailpit email inbox, applies the database migrations, seeds the meeting rooms, and configures the app's database role and Keycloak client.
 
 In one terminal, from the repository root:
 
@@ -107,6 +107,14 @@ The split setup works with the defaults in `.env.example`. To override ports or 
 An explicit `PORT` overrides the host API port for development. Set it in the root `.env` or export it in both terminals. The API defaults to `APP_ORIGIN=http://localhost:5173`. For an HTTPS deployment behind a reverse proxy, configure `TRUST_PROXY` with the proxy's trusted address or subnet and use a deployment-specific session secret.
 
 Stop the host processes with Ctrl+C and run `docker compose down` from the root to stop the infrastructure.
+
+### User management development
+
+Mailpit captures local Keycloak action emails and is accessible at [localhost:8025](http://localhost:8025). Set `MAILPIT_PORT` to change the inbox port. Outside local development, set `KEYCLOAK_DEV_MAILPIT_ENABLED=false` and configure the intended SMTP service in Keycloak.
+
+Full Compose and `npm run infra:up` build the pinned Keycloak 26.8.3 image with the Room Booking directory extension. The configuration job provisions a dedicated extension-only writer and checks its access boundary. The directory is enabled by default. Set `KEYCLOAK_DIRECTORY_ENABLED=false`, rerun the infrastructure configuration and restart the API to suspend directory access and disable the writer client. The writer secret and base64-encoded 32-byte operation encryption key are separate from the session reader and application OIDC client credentials. Use distinct deployment secrets and retain the operation key until every outstanding operation has been reconciled.
+
+Run `npm run build --workspace @room-booking/api` and `npm run test:admin` against a disposable migrated database using its owner `DATABASE_URL`, with the `room_booking_app` runtime grants applied. This suite uses a simulated provider and verifies the actual PostgreSQL transaction, audit and recovery boundaries. With a disposable full Compose stack, `npm run test:admin:live` also verifies the real extension, authorization, lifecycle and Mailpit credential flows against the pinned Keycloak version.
 
 ## Database migrations
 

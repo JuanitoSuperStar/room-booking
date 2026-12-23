@@ -64,5 +64,5 @@ export function useRoomSchedules(date: string, onSessionExpired: () => void) {
     setAttempt(value => value + 1)
   }
 
-  return { rooms, roomError, schedules: current?.schedules, failed, loading, refresh }
+  return { rooms, roomError, schedules: current?.schedules, failed, loading, refresh, attempt }
 }

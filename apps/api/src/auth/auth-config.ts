@@ -2,6 +2,7 @@ export const SESSION_COOKIE = 'room_booking.sid'
 export const SESSION_LIFETIME_MS = 8 * 60 * 60 * 1000
 export const LOGIN_LIFETIME_MS = 10 * 60 * 1000
 export const CLIENT_ID = 'room-booking-app'
+export const DIRECTORY_WRITER_CLIENT_ID = 'room-booking-directory-writer'
 export const SESSION_READER_CLIENT_ID = 'room-booking-session-reader'
 export const ROLE_CLAIM = 'room_booking_roles'
 
@@ -11,6 +12,9 @@ export interface AuthConfig {
   backchannel?: URL
   clientSecret: string
   sessionReaderSecret: string
+  directoryEnabled?: boolean
+  directoryWriterSecret: string
+  operationKey: string
   sessionSecret: string
 }
 
@@ -50,6 +54,17 @@ export function readAuthConfig(): AuthConfig {
     }
   }
   if (sessionSecret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters.')
-  return { origin: app.origin, issuer, backchannel, clientSecret: required('KEYCLOAK_CLIENT_SECRET'),
-    sessionReaderSecret: required('KEYCLOAK_SESSION_READER_SECRET'), sessionSecret }
+  const directoryEnabled = (process.env.KEYCLOAK_DIRECTORY_ENABLED ?? 'true') === 'true'
+  const operationKey = directoryEnabled ? required('KEYCLOAK_OPERATION_KEY') : process.env.KEYCLOAK_OPERATION_KEY ?? ''
+  if (operationKey && (Buffer.from(operationKey, 'base64').length !== 32 || Buffer.from(operationKey, 'base64').toString('base64') !== operationKey)) {
+    throw new Error('KEYCLOAK_OPERATION_KEY must be a base64-encoded 32-byte key.')
+  }
+  const clientSecret = required('KEYCLOAK_CLIENT_SECRET')
+  const sessionReaderSecret = required('KEYCLOAK_SESSION_READER_SECRET')
+  const directoryWriterSecret = directoryEnabled ? required('KEYCLOAK_DIRECTORY_WRITER_SECRET') : ''
+  if (directoryEnabled && [clientSecret, sessionReaderSecret].includes(directoryWriterSecret)) {
+    throw new Error('The directory writer requires a separate client secret.')
+  }
+  return { origin: app.origin, issuer, backchannel, clientSecret, sessionReaderSecret,
+    directoryEnabled, directoryWriterSecret, operationKey, sessionSecret }
 }

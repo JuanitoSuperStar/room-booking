@@ -16,7 +16,7 @@ export class AuthModule {
       global: true,
       controllers: [AuthController, AdminController],
       providers: [{ provide: AUTH_CONFIG, useValue: config }, AuthStore, OidcClient, KeycloakReader, SessionAccess, SessionGuard, AdministratorGuard],
-      exports: [AuthStore, SessionAccess, SessionGuard, AdministratorGuard],
+      exports: [AUTH_CONFIG, AuthStore, SessionAccess, SessionGuard, AdministratorGuard],
     }
   }
 }

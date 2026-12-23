@@ -3,7 +3,7 @@ import { AUTH_CONFIG, CLIENT_ID, SESSION_READER_CLIENT_ID, type AuthConfig } fro
 import { applicationRoles, accessRole, type AppRole } from './roles'
 
 export type IdentityResult =
-  | { status: 'valid'; roles: AppRole[]; displayName: string }
+  | { status: 'valid'; roles: AppRole[]; displayName: string; emailVerified: boolean; requiredActions: string[] }
   | { status: 'denied' | 'session-missing' }
 
 type RecordValue = Record<string, unknown>
@@ -135,6 +135,16 @@ export class KeycloakReader {
       typeof value === 'string' && value.trim().length > 0).map(value => value.trim())
     const displayName = names.join(' ') || (typeof profile.username === 'string' && profile.username.trim())
     if (!displayName) throw new Error('Unexpected identity provider display name.')
-    return { status: 'valid', roles: directRoles, displayName }
+    // Missing legacy profile metadata does not establish a verified mailbox or
+    // prove that credential actions have completed.
+    const actions = profile.requiredActions
+    if (actions !== undefined && (!Array.isArray(actions) || actions.some(action => typeof action !== 'string'))) {
+      throw new Error('Unexpected identity provider required actions.')
+    }
+    return {
+      status: 'valid', roles: directRoles, displayName,
+      emailVerified: profile.emailVerified === true && Array.isArray(actions),
+      requiredActions: actions as string[] | undefined ?? [],
+    }
   }
 }

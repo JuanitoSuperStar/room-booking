@@ -5,6 +5,10 @@ import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { createApp } from '../apps/api/dist/app.js'
 import { KeycloakReader } from '../apps/api/dist/auth/keycloak-reader.js'
+import { SessionAccess } from '../apps/api/dist/auth/session-access.js'
+import { UserManagementService } from '../apps/api/dist/admin/user-management.service.js'
+import { KeycloakDirectory } from '../apps/api/dist/admin/keycloak-directory.js'
+import { hasRepeatedJsonFields, parseAdminCommand, parseDirectoryQuery, parseUuid } from '../apps/api/dist/admin/admin-contract.js'
 import { verifyWebSurface } from './web-smoke.mjs'
 
 test('serves the web build, health endpoint, and OpenAPI documentation', async () => {
@@ -13,6 +17,8 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     issuer: new URL('http://localhost:8080/realms/room-booking'),
     clientSecret: 'openapi-test-client',
     sessionReaderSecret: 'openapi-test-reader',
+    directoryWriterSecret: 'openapi-test-writer',
+    operationKey: Buffer.alloc(32, 1).toString('base64'),
     sessionSecret: 'openapi-test-session-secret-local-only',
   })
   try {
@@ -68,6 +74,33 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       req.end('{')
     })
     assert.deepEqual(malformedAdmin, { status: 401, cache: 'no-store', body: admin.responses['401'].content['application/json'].example })
+    const userId = '23a81be4-6d2c-42ea-924e-66859aee8832'
+    const operationId = '98d1f87b-606a-4fa0-8beb-dcdbc3ac767e'
+    for (const [template, concrete, method, status] of [
+      ['/api/admin/users', '/api/admin/users', 'get', '200'],
+      ['/api/admin/users', '/api/admin/users', 'post', '201'],
+      ['/api/admin/users/{userId}', '/api/admin/users/' + userId, 'get', '200'],
+      ['/api/admin/users/{userId}/profile', '/api/admin/users/' + userId + '/profile', 'patch', '200'],
+      ['/api/admin/users/{userId}/status', '/api/admin/users/' + userId + '/status', 'put', '200'],
+      ['/api/admin/users/{userId}/role', '/api/admin/users/' + userId + '/role', 'put', '200'],
+      ['/api/admin/users/{userId}/credential-email', '/api/admin/users/' + userId + '/credential-email', 'post', '200'],
+      ['/api/admin/operations/{operationId}', '/api/admin/operations/' + operationId, 'get', '200'],
+    ]) {
+      const operation = contract.paths[template][method]
+      assert.deepEqual(operation.security, [{ roomBookingSession: [] }])
+      for (const code of [status, '400', '401', '403', '503']) assert.ok(operation.responses[code], template + ' ' + code)
+      assert.ok(operation.responses[status].content['application/json'].example)
+      if (method !== 'get') {
+        assert.ok(operation.parameters.some(p => p.name === 'Origin' && p.required))
+        assert.ok(operation.parameters.some(p => p.name === 'Idempotency-Key' && p.required))
+        assert.equal(operation.requestBody.content['application/json'].schema.additionalProperties, false)
+        assert.ok(operation.responses['202'].headers['Retry-After'])
+      }
+      const unauthenticated = await fetch(base + concrete, { method: method.toUpperCase() })
+      assert.equal(unauthenticated.status, 401)
+      assert.equal(unauthenticated.headers.get('cache-control'), 'no-store')
+      assert.deepEqual(await unauthenticated.json(), operation.responses['401'].content['application/json'].example)
+    }
     assert.deepEqual(profile.security, [{ roomBookingSession: [] }])
     assert.deepEqual(logout.security, [{ roomBookingSession: [] }])
     for (const operation of [login, logout]) {
@@ -245,7 +278,7 @@ test('session reader distinguishes unavailable provider data from a revoked sess
   const issuer = new URL(`http://127.0.0.1:${server.address().port}/realms/room-booking`)
   const reader = new KeycloakReader({ issuer, origin: 'http://localhost:3000', sessionReaderSecret: 'local-test-secret' })
   try {
-    assert.deepEqual(await reader.read('subject', 'sid'), { status: 'valid', roles: ['employee'], displayName: 'employee' })
+    assert.deepEqual(await reader.read('subject', 'sid'), { status: 'valid', roles: ['employee'], displayName: 'employee', emailVerified: false, requiredActions: [] })
     mode = 'null-profile'
     await assert.rejects(reader.read('subject', 'sid'), /Unexpected identity provider response/)
     mode = 'malformed-session'
@@ -316,4 +349,164 @@ test('the shared web smoke rejects missing HTML, unavailable JavaScript and unav
     server.closeAllConnections()
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   }
+})
+
+test('administration validates inputs before directory commands and after authorization', async () => {
+  const app = await createApp(true, {
+    origin: 'http://localhost:3000',
+    issuer: new URL('http://localhost:8080/realms/room-booking'),
+    clientSecret: 'contract-client',
+    sessionReaderSecret: 'contract-reader',
+    directoryWriterSecret: 'contract-writer',
+    operationKey: Buffer.alloc(32, 1).toString('base64'),
+    sessionSecret: 'contract-test-session-secret-local-only',
+  })
+  const actorId = '63c9d26d-9bbb-4475-81fc-4d4c0b4e057c'
+  const userId = '23a81be4-6d2c-42ea-924e-66859aee8832'
+  const operationId = '98d1f87b-606a-4fa0-8beb-dcdbc3ac767e'
+  let auth = 'anonymous'
+  app.get(SessionAccess).verify = async req => {
+    if (auth === 'anonymous') return 'invalid'
+    if (auth === 'outage') return 'unavailable'
+    req.roomBookingActor = {
+      employeeId: actorId, sessionId: 'sid', generation: 0, role: auth,
+      expiresAt: Date.now() + 1000, issuer: 'http://localhost:8080/realms/room-booking', subject: 'actor',
+    }
+    req.roomBookingProfile = { permissions: auth === 'administrator' ? ['users:read', 'users:manage'] : [] }
+    // The mock does not persist a browser session.
+    Object.defineProperty(req.session, 'providerSid', { value: 'provider-sid', configurable: true })
+    return 'valid'
+  }
+  const calls = []
+  const users = app.get(UserManagementService)
+  users.list = async (_actor, query) => ({ items: [], page: query.page, pageSize: query.pageSize, total: 0 })
+  users.command = async (actor, key, input) => {
+    calls.push({ actor, key, input })
+    return { status: 201, location: '/api/admin/users/' + userId, body: { operationId, userId, state: 'completed', email: 'requested' } }
+  }
+  try {
+    await app.listen(0, '127.0.0.1')
+    const base = await app.getUrl()
+    const create = '/api/admin/users'
+    const headers = { Origin: 'http://localhost:3000', 'Content-Type': 'application/json', 'Idempotency-Key': operationId }
+    const request = (path, options) => fetch(base + path, options)
+    const check = async (path, options, expected, code) => {
+      const response = await request(path, options)
+      assert.equal(response.status, expected, path)
+      assert.equal(response.headers.get('Cache-Control'), 'no-store')
+      assert.equal((await response.json()).code, code)
+    }
+    await check(create, { method: 'POST', headers, body: '{truncated' }, 401, 'AUTHENTICATION_REQUIRED')
+    await check(create + '/%FF/status', { method: 'PUT', headers }, 401, 'AUTHENTICATION_REQUIRED')
+    auth = 'employee'
+    await check(create, { method: 'POST', headers, body: '{truncated' }, 403, 'ADMIN_REQUIRED')
+    await check(create + '/%FF/status', { method: 'PUT', headers }, 403, 'ADMIN_REQUIRED')
+    auth = 'outage'
+    await check(create, {}, 503, 'IDENTITY_UNAVAILABLE')
+    auth = 'administrator'
+    await check(create + '/%FF/status', { method: 'PUT', headers: { ...headers, Origin: 'http://elsewhere.test' } }, 403, 'INVALID_ORIGIN')
+    await check(create, { method: 'POST', headers: { ...headers, Origin: 'http://elsewhere.test' }, body: '{truncated' }, 403, 'INVALID_ORIGIN')
+    await check(create + '/%FF/status', { method: 'PUT', headers }, 400, 'INVALID_REQUEST')
+    await check(create, { method: 'POST', headers, body: '{truncated' }, 400, 'INVALID_REQUEST')
+    await check(create, { method: 'POST', headers, body: '{"username":"ana","username":"bob","firstName":"Ana","lastName":"Rivera","email":"ana@example.test"}' }, 400, 'INVALID_REQUEST')
+    await check(create, { method: 'POST', headers, body: '{"username":"ana","firstName":"Ana","lastName":"Rivera","email":"ana@example.test","password":"unsafe"}' }, 400, 'INVALID_REQUEST')
+    await check(create + '?page=1&page=2', {}, 400, 'INVALID_REQUEST')
+    await check(create + '?q=%FF', {}, 400, 'INVALID_REQUEST')
+    await check(create + '/' + userId + '?q=forbidden', {}, 400, 'INVALID_REQUEST')
+    await check(create + '/' + userId + '/profile', { method: 'PATCH', headers, body: '{"version":"v1","email":"ana@example.test"}' }, 400, 'INVALID_REQUEST')
+    assert.equal(calls.length, 0)
+    assert.deepEqual(await (await request(create + '?page=2&pageSize=10')).json(), { items: [], page: 2, pageSize: 10, total: 0 })
+    const response = await request(create, { method: 'POST', headers,
+      body: JSON.stringify({ username: 'ANA.Rivera', firstName: ' Ana ', lastName: 'Rivera', email: 'ana@example.test' }) })
+    assert.equal(response.status, 201)
+    assert.equal(response.headers.get('Location'), '/api/admin/users/' + userId)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0].input, { action: 'create', username: 'ana.rivera', firstName: 'Ana', lastName: 'Rivera', email: 'ana@example.test' })
+    assert.equal(calls[0].key, operationId)
+    assert.equal(calls[0].actor.providerSid, 'provider-sid')
+  } finally {
+    await app.close()
+  }
+})
+
+test('administration normalizes valid contracts and detects repeated JSON names', () => {
+  const userId = '23a81be4-6d2c-42ea-924e-66859aee8832'
+  assert.deepEqual(parseDirectoryQuery({ q: ' Ana ', role: 'administrator', status: 'enabled' }),
+    { q: 'Ana', role: 'administrator', status: 'enabled', page: 1, pageSize: 20 })
+  assert.equal(parseUuid(userId.toUpperCase()), userId)
+  assert.deepEqual(parseAdminCommand('profile', { version: 'v7', email: 'new@example.test', confirmEmailChange: true, reason: 'Office update' }, userId), {
+    action: 'profile', userId, version: 'v7', email: 'new@example.test', confirmEmailChange: true, reason: 'Office update',
+  })
+  for (const query of [{ page: '0' }, { pageSize: '101' }, { q: ['ana', 'bob'] }, { q: ' ' }, { role: 'unknown' }]) {
+    assert.throws(() => parseDirectoryQuery(query), error => error.code === 'INVALID_REQUEST')
+  }
+  assert.equal(hasRepeatedJsonFields('{"name":"A","na\\u006de":"B"}'), true)
+  assert.equal(hasRepeatedJsonFields('{"first":{"name":"A"},"second":{"name":"B"}}'), false)
+  assert.equal(hasRepeatedJsonFields('{"text":"\\\"name\\\": \\\"A\\\"", "name":"B"}'), false)
+  assert.throws(() => parseAdminCommand('create', { username: 'service-account-reserved', firstName: 'Service', lastName: 'Account',
+    email: 'service@example.test' }), error => error.code === 'INVALID_REQUEST')
+})
+
+test('directory adapter uses the fixed extension boundary and never retries an ambiguous write', async t => {
+  const root = '/realms/room-booking/room-booking-directory'
+  const tokenPath = '/realms/room-booking/protocol/openid-connect/token'
+  const profile = { subject: 'employee-keycloak-id', username: 'ana', firstName: 'Ana', lastName: 'Rivera',
+    email: 'ana@example.test', emailVerified: true, enabled: true, role: 'employee', directRoles: ['employee'],
+    effectiveRoles: ['employee'], requiredActions: [], marker: null, protected: false }
+  const config = { origin: 'http://localhost:3000', issuer: new URL('http://localhost:8080/realms/room-booking'),
+    backchannel: new URL('http://keycloak:8080'), directoryEnabled: true, directoryWriterSecret: 'test-writer' }
+  let tokenRequests = 0, failedMutation = false, unknownOutcome = false, failNextAuth = false
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.origin, 'http://keycloak:8080')
+    assert.equal(options.headers.Host, 'localhost:8080')
+    assert.equal(options.redirect, 'error')
+    const path = url.pathname
+    if (path === tokenPath) {
+      tokenRequests++
+      assert.equal(options.body.get('grant_type'), 'client_credentials')
+      assert.equal(options.body.get('client_id'), 'room-booking-directory-writer')
+      return Response.json({ access_token: `writer-${tokenRequests}`, expires_in: 60 })
+    }
+    assert.ok(path.startsWith(root + '/users'), 'Every provider operation must use the realm extension')
+    assert.equal(options.headers.Authorization, `Bearer writer-${tokenRequests}`)
+    const method = options.method
+    calls.push({ path, method, body: options.body && JSON.parse(options.body) })
+    if (method === 'GET') {
+      if (failNextAuth) { failNextAuth = false; return new Response(null, { status: 401 }) }
+      if (path.endsWith('/sessions')) return Response.json(['provider-session'])
+      if (path === root + '/users') return Response.json([profile])
+      assert.equal(path, `${root}/users/${profile.subject}`)
+      return Response.json(profile)
+    }
+    if (failedMutation) throw new TypeError('Simulated loss of acknowledgement')
+    if (unknownOutcome) return Response.json({ unexpected: true })
+    if (path === root + '/users' && method === 'POST') return Response.json({ subject: 'created-keycloak-id' }, { status: 201 })
+    return new Response(null, { status: 204 })
+  })
+  const adapter = new KeycloakDirectory(config)
+  assert.deepEqual(await adapter.list(), [profile])
+  failNextAuth = true
+  assert.deepEqual(await adapter.get(profile.subject), profile)
+  assert.equal(tokenRequests, 2)
+  const create = { username: 'ana2', firstName: 'Ana', lastName: 'Rivera', email: 'ana2@example.test', marker: 'server-generated' }
+  assert.equal(await adapter.createDisabled({ ...create, credentials: 'unexpected' }), 'created-keycloak-id')
+  assert.deepEqual(calls.at(-1).body, create)
+  await adapter.update(profile.subject, { firstName: 'Changed', credentials: 'unexpected' })
+  assert.deepEqual(calls.at(-1).body, { firstName: 'Changed' })
+  await adapter.assignRole(profile.subject, 'administrator', true)
+  assert.deepEqual(calls.at(-1), { path: `${root}/users/${profile.subject}/role`, method: 'PUT', body: { role: 'administrator', assigned: true } })
+  await assert.rejects(adapter.assignRole(profile.subject, 'realm-admin', true), { kind: 'rejected' })
+  assert.deepEqual(await adapter.sessions(profile.subject), ['provider-session'])
+  await adapter.credentialEmail(profile.subject, 'reset')
+  assert.deepEqual(calls.at(-1), { path: `${root}/users/${profile.subject}/credential-email`, method: 'POST', body: { purpose: 'reset' } })
+  const mutationCount = calls.filter(call => call.method === 'POST').length
+  failedMutation = true
+  await assert.rejects(adapter.credentialEmail(profile.subject, 'reset'), { kind: 'ambiguous' })
+  assert.equal(calls.filter(call => call.method === 'POST').length, mutationCount + 1)
+  failedMutation = false
+  unknownOutcome = true
+  await assert.rejects(adapter.credentialEmail(profile.subject, 'reset'), { kind: 'ambiguous' })
+  const disabled = new KeycloakDirectory({ ...config, directoryEnabled: false })
+  await assert.rejects(disabled.list(), { kind: 'unavailable' })
 })

@@ -8,7 +8,7 @@
   "workspaces": ["apps/api", "apps/web"],
   "scripts": {
     "dev": "concurrently --kill-others-on-fail --names api,web \"npm run dev --workspace @room-booking/api\" \"npm run dev --workspace @room-booking/web\"",
-    "infra:up": "docker compose up --wait --wait-timeout 150 keycloak && docker compose run --rm --build --no-deps app-db-migrate && docker compose run --rm --no-deps app-db-init && docker compose run --rm --no-deps keycloak-config",
+    "infra:up": "docker compose up --build --wait --wait-timeout 150 keycloak && docker compose run --rm --build --no-deps app-db-migrate && docker compose run --rm --no-deps app-db-init && docker compose run --rm --no-deps keycloak-config",
     "build": "npm run build --workspaces",
     "start": "npm run start --workspace @room-booking/api",
     "test": "npm run build && node --test tests/foundation.test.mjs && npm run test --workspace @room-booking/web",
@@ -16,7 +16,9 @@
     "db:migrate": "npm run db:migrate --workspace @room-booking/api",
     "db:seed": "npm run db:seed --workspace @room-booking/api",
     "test:db": "npm run test:db --workspace @room-booking/api",
-    "test:auth": "node --env-file-if-exists=.env --test tests/auth.test.mjs"
+    "test:auth": "node --env-file-if-exists=.env --test tests/auth.test.mjs",
+    "test:admin": "node --test tests/user-management.test.mjs",
+    "test:admin:live": "node --env-file-if-exists=.env --test tests/user-management-live.test.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.0"
