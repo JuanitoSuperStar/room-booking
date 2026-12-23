@@ -7,6 +7,7 @@ import { createApp } from '../apps/api/dist/app.js'
 import { KeycloakReader } from '../apps/api/dist/auth/keycloak-reader.js'
 import { SessionAccess } from '../apps/api/dist/auth/session-access.js'
 import { UserManagementService } from '../apps/api/dist/admin/user-management.service.js'
+import { KeycloakDirectory } from '../apps/api/dist/admin/keycloak-directory.js'
 import { hasRepeatedJsonFields, parseAdminCommand, parseDirectoryQuery, parseUuid } from '../apps/api/dist/admin/admin-contract.js'
 import { verifyWebSurface } from './web-smoke.mjs'
 
@@ -442,4 +443,70 @@ test('administration normalizes valid contracts and detects repeated JSON names'
   assert.equal(hasRepeatedJsonFields('{"name":"A","na\\u006de":"B"}'), true)
   assert.equal(hasRepeatedJsonFields('{"first":{"name":"A"},"second":{"name":"B"}}'), false)
   assert.equal(hasRepeatedJsonFields('{"text":"\\\"name\\\": \\\"A\\\"", "name":"B"}'), false)
+  assert.throws(() => parseAdminCommand('create', { username: 'service-account-reserved', firstName: 'Service', lastName: 'Account',
+    email: 'service@example.test' }), error => error.code === 'INVALID_REQUEST')
+})
+
+test('directory adapter uses the fixed extension boundary and never retries an ambiguous write', async t => {
+  const root = '/realms/room-booking/room-booking-directory'
+  const tokenPath = '/realms/room-booking/protocol/openid-connect/token'
+  const profile = { subject: 'employee-keycloak-id', username: 'ana', firstName: 'Ana', lastName: 'Rivera',
+    email: 'ana@example.test', emailVerified: true, enabled: true, role: 'employee', directRoles: ['employee'],
+    effectiveRoles: ['employee'], requiredActions: [], marker: null, protected: false }
+  const config = { origin: 'http://localhost:3000', issuer: new URL('http://localhost:8080/realms/room-booking'),
+    backchannel: new URL('http://keycloak:8080'), directoryEnabled: true, directoryWriterSecret: 'test-writer' }
+  let tokenRequests = 0, failedMutation = false, unknownOutcome = false, failNextAuth = false
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.origin, 'http://keycloak:8080')
+    assert.equal(options.headers.Host, 'localhost:8080')
+    assert.equal(options.redirect, 'error')
+    const path = url.pathname
+    if (path === tokenPath) {
+      tokenRequests++
+      assert.equal(options.body.get('grant_type'), 'client_credentials')
+      assert.equal(options.body.get('client_id'), 'room-booking-directory-writer')
+      return Response.json({ access_token: `writer-${tokenRequests}`, expires_in: 60 })
+    }
+    assert.ok(path.startsWith(root + '/users'), 'Every provider operation must use the realm extension')
+    assert.equal(options.headers.Authorization, `Bearer writer-${tokenRequests}`)
+    const method = options.method
+    calls.push({ path, method, body: options.body && JSON.parse(options.body) })
+    if (method === 'GET') {
+      if (failNextAuth) { failNextAuth = false; return new Response(null, { status: 401 }) }
+      if (path.endsWith('/sessions')) return Response.json(['provider-session'])
+      if (path === root + '/users') return Response.json([profile])
+      assert.equal(path, `${root}/users/${profile.subject}`)
+      return Response.json(profile)
+    }
+    if (failedMutation) throw new TypeError('Simulated loss of acknowledgement')
+    if (unknownOutcome) return Response.json({ unexpected: true })
+    if (path === root + '/users' && method === 'POST') return Response.json({ subject: 'created-keycloak-id' }, { status: 201 })
+    return new Response(null, { status: 204 })
+  })
+  const adapter = new KeycloakDirectory(config)
+  assert.deepEqual(await adapter.list(), [profile])
+  failNextAuth = true
+  assert.deepEqual(await adapter.get(profile.subject), profile)
+  assert.equal(tokenRequests, 2)
+  const create = { username: 'ana2', firstName: 'Ana', lastName: 'Rivera', email: 'ana2@example.test', marker: 'server-generated' }
+  assert.equal(await adapter.createDisabled({ ...create, credentials: 'unexpected' }), 'created-keycloak-id')
+  assert.deepEqual(calls.at(-1).body, create)
+  await adapter.update(profile.subject, { firstName: 'Changed', credentials: 'unexpected' })
+  assert.deepEqual(calls.at(-1).body, { firstName: 'Changed' })
+  await adapter.assignRole(profile.subject, 'administrator', true)
+  assert.deepEqual(calls.at(-1), { path: `${root}/users/${profile.subject}/role`, method: 'PUT', body: { role: 'administrator', assigned: true } })
+  await assert.rejects(adapter.assignRole(profile.subject, 'realm-admin', true), { kind: 'rejected' })
+  assert.deepEqual(await adapter.sessions(profile.subject), ['provider-session'])
+  await adapter.credentialEmail(profile.subject, 'reset')
+  assert.deepEqual(calls.at(-1), { path: `${root}/users/${profile.subject}/credential-email`, method: 'POST', body: { purpose: 'reset' } })
+  const mutationCount = calls.filter(call => call.method === 'POST').length
+  failedMutation = true
+  await assert.rejects(adapter.credentialEmail(profile.subject, 'reset'), { kind: 'ambiguous' })
+  assert.equal(calls.filter(call => call.method === 'POST').length, mutationCount + 1)
+  failedMutation = false
+  unknownOutcome = true
+  await assert.rejects(adapter.credentialEmail(profile.subject, 'reset'), { kind: 'ambiguous' })
+  const disabled = new KeycloakDirectory({ ...config, directoryEnabled: false })
+  await assert.rejects(disabled.list(), { kind: 'unavailable' })
 })

@@ -48,9 +48,9 @@ export function userActions(user: ManagedUser, actorId: string, alternative: boo
   if (!local.setupPending && !local.emailReverificationPending && !coolingDown) allowedActions.push('changeEmail')
   if (provider.enabled && !coolingDown) {
     if (local.setupPending) {
-      allowedActions.push('resendSetup')
+      if (provider.marker && provider.requiredActions.includes('UPDATE_PASSWORD')) allowedActions.push('resendSetup')
     } else if (provider.emailVerified && !local.emailReverificationPending) {
-      allowedActions.push('sendReset')
+      if (!provider.requiredActions.includes('UPDATE_PASSWORD')) allowedActions.push('sendReset')
       if (local.lastVerifiedSignInAt && provider.requiredActions.length === 0) allowedActions.push('promote')
     }
   }

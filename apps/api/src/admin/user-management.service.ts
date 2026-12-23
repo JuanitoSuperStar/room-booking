@@ -170,6 +170,7 @@ export class UserManagementService implements OnModuleInit, OnApplicationShutdow
 
   async list(actor: DirectoryActor, query: DirectoryQuery) {
     try {
+      await this.liveActor(actor)
       const users = await this.inventory(actor.issuer)
       const search = query.q?.toLocaleLowerCase('en-US')
       const matching = users.filter(({ provider }) =>
@@ -180,20 +181,21 @@ export class UserManagementService implements OnModuleInit, OnApplicationShutdow
       matching.sort((a, b) => a.provider.username.toLocaleLowerCase('en-US').localeCompare(b.provider.username.toLocaleLowerCase('en-US'), 'en-US') ||
         a.local.id.localeCompare(b.local.id))
       const start = (query.page - 1) * query.pageSize
-      await this.repository.assertActor(actor)
+      await this.liveActor(actor)
       return { items: matching.slice(start, start + query.pageSize).map(directoryItem), page: query.page, pageSize: query.pageSize, total: matching.length }
     } catch (error) { throw adminError(error) }
   }
 
   async detail(actor: DirectoryActor, userId: string) {
     try {
+      await this.liveActor(actor)
       const users = await this.inventory(actor.issuer)
       const user = await this.target(actor, userId)
       const alternate = !!this.alternative(users, userId)
       const futureBookingCount = await this.repository.countFuture(userId)
       const now = Date.now()
       const actions = userActions(user, actor.employeeId, alternate, now)
-      await this.repository.assertActor(actor)
+      await this.liveActor(actor)
       return { ...directoryItem(user), version: userVersion(this.key, user, futureBookingCount, alternate, now), futureBookingCount, ...actions }
     } catch (error) { throw adminError(error) }
   }

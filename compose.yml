@@ -31,7 +31,8 @@ services:
     ports:
       - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.3
+    build:
+      context: ./infrastructure/keycloak
     command: ["start-dev", "--import-realm"]
     depends_on:
       keycloak-db-init:
@@ -82,6 +83,7 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-keycloak_admin_dev}
       KEYCLOAK_SESSION_READER_SECRET: ${KEYCLOAK_SESSION_READER_SECRET:-room_booking_session_reader_dev}
       KEYCLOAK_DIRECTORY_ENABLED: ${KEYCLOAK_DIRECTORY_ENABLED:-false}
+      KEYCLOAK_DIRECTORY_WRITER_SECRET: ${KEYCLOAK_DIRECTORY_WRITER_SECRET:-room_booking_directory_writer_dev}
       KEYCLOAK_DEV_MAILPIT_ENABLED: ${KEYCLOAK_DEV_MAILPIT_ENABLED:-true}
       KEYCLOAK_DEV_ADMIN_ENABLED: ${KEYCLOAK_DEV_ADMIN_ENABLED:-true}
       KEYCLOAK_OFFICE_ADMIN_PASSWORD: ${KEYCLOAK_OFFICE_ADMIN_PASSWORD:-office_admin_dev}

@@ -1,6 +1,6 @@
 # User management API
 
-**Implementation status (#37).** The contract, orchestration and database integration are in development. Keycloak 26.8.3 rejects the overlapping permissions needed for the approved security boundary. Keep `KEYCLOAK_DIRECTORY_ENABLED=false` until a compatible provider implementation passes the real permission, session and email checks. The directory responds with HTTP 503 for an otherwise authorized request while disabled.
+The directory uses the Room Booking Keycloak realm extension described in the [approved security boundary](../v2/administrator-access.md#keycloak-boundary). The session reader retains its separate read-only Admin API grants. The dedicated directory writer receives only the extension access role. The extension is awaiting the full live security verification for #37; the directory remains disabled by default. Setting `KEYCLOAK_DIRECTORY_ENABLED=false` suspends application directory commands and reads; an otherwise authorized request receives HTTP 503.
 
 The user-management endpoints implement the approved [administrator access design](../v2/administrator-access.md). Sign in as an administrator through Keycloak with MFA. The browser uses the application session cookie. An employee-only session receives HTTP 403, and an invalid or revoked session receives HTTP 401.
 

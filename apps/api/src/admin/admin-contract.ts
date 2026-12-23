@@ -94,7 +94,7 @@ export function parseAdminCommand(action: CommandAction, value: unknown, targetI
   if (action === 'create') {
     const body = object(value, ['username', 'firstName', 'lastName', 'email'])
     const username = string(body.username, 3, 80)
-    if (!/^[A-Za-z0-9._-]{3,80}$/.test(username)) invalid()
+    if (!/^[A-Za-z0-9._-]{3,80}$/.test(username) || username.toLowerCase().startsWith('service-account-')) invalid()
     return { action, username: username.toLowerCase(), firstName: string(body.firstName, 1, 80),
       lastName: string(body.lastName, 1, 80), email: email(body.email) }
   }

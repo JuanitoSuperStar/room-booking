@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common'
-import { AUTH_CONFIG, CLIENT_ID, DIRECTORY_WRITER_CLIENT_ID, type AuthConfig } from '../auth/auth-config'
+import { AUTH_CONFIG, DIRECTORY_WRITER_CLIENT_ID, type AuthConfig } from '../auth/auth-config'
 import { accessRole, applicationRoles, type AppRole } from '../auth/roles'
 
 export interface DirectoryUser {
@@ -41,8 +41,6 @@ export class DirectoryProviderError extends Error {
   }
 }
 type ProviderRecord = Record<string, unknown>
-type Mapping = { id: string; name: string; composite: boolean; clientRole: boolean; containerId: string }
-const markerAttribute = 'roomBookingOperation'
 
 function object(value: unknown): ProviderRecord {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new DirectoryProviderError('unavailable')
@@ -57,11 +55,13 @@ function text(value: unknown) {
   return value
 }
 function nullableText(value: unknown): string | null {
-  if (value === undefined || value === null || value === '') return null
+  if (value === null || value === '') return null
   return text(value)
 }
 function strings(value: unknown): string[] {
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) throw new DirectoryProviderError('unavailable')
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item) || new Set(value).size !== value.length) {
+    throw new DirectoryProviderError('unavailable')
+  }
   return value as string[]
 }
 function flag(value: unknown) {
@@ -77,11 +77,10 @@ function pathId(value: string) {
 export class KeycloakDirectory {
   private token?: { value: string; expiresAt: number }
   private tokenRequest?: Promise<string>
-  private clientUuid?: Promise<string>
-  private readonly realm: string
+  private readonly directoryPath: string
 
   constructor(@Inject(AUTH_CONFIG) private readonly config: AuthConfig) {
-    this.realm = config.issuer.pathname.replace(/\/realms\/room-booking$/, '/admin/realms/room-booking')
+    this.directoryPath = config.issuer.pathname + '/room-booking-directory'
   }
 
   private async fetch(path: string, options: RequestInit) {
@@ -130,7 +129,7 @@ export class KeycloakDirectory {
       const token = await this.accessToken()
       let response: Response
       try {
-        response = await this.fetch(this.realm + path, {
+        response = await this.fetch(this.directoryPath + path, {
           method,
           headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -179,123 +178,89 @@ export class KeycloakDirectory {
     }
   }
 
-  private applicationClient() {
-    this.clientUuid ??= (async () => {
-      const clients = records(await this.json('/clients?' + new URLSearchParams({ clientId: CLIENT_ID })))
-      const matching = clients.filter(client => client.clientId === CLIENT_ID)
-      if (matching.length !== 1) throw new DirectoryProviderError('unavailable')
-      return text(matching[0].id)
-    })().catch(error => { this.clientUuid = undefined; throw error })
-    return this.clientUuid
+  private async write(path: string, method: 'PUT' | 'POST', body?: unknown) {
+    const response = await this.request(path, method, body)
+    if (response?.status !== 204) throw new DirectoryProviderError('ambiguous')
   }
 
   private usersPath(subject: string) { return '/users/' + pathId(subject) }
 
-  private async mappingPath(subject: string) {
-    return this.usersPath(subject) + '/role-mappings/clients/' + pathId(await this.applicationClient())
-  }
-
-  private async mappings(subject: string, effective: boolean): Promise<Mapping[]> {
-    const client = await this.applicationClient()
-    const path = await this.mappingPath(subject)
-    return records(await this.json(path + (effective ? '/composite' : ''))).map(item => {
-      const mapping = {
-        id: text(item.id), name: text(item.name), composite: flag(item.composite),
-        clientRole: flag(item.clientRole), containerId: text(item.containerId),
-      }
-      if (!mapping.clientRole || mapping.containerId !== client) throw new DirectoryProviderError('unavailable')
-      return mapping
-    })
-  }
-
-  private async normalize(profile: ProviderRecord): Promise<DirectoryUser> {
-    const subject = text(profile.id)
-    const username = text(profile.username)
-    const protectedUser = typeof profile.serviceAccountClientId === 'string' || username.startsWith('service-account-') ||
-      (profile.access !== undefined && object(profile.access).manage === false)
-    const markerValues = profile.attributes === undefined ? undefined : object(profile.attributes)[markerAttribute]
-    const marker = markerValues === undefined ? null : strings(markerValues)[0] ?? null
-    const direct = protectedUser ? [] : await this.mappings(subject, false)
-    const effective = protectedUser ? [] : await this.mappings(subject, true)
-    const directRoles = direct.map(role => role.name).sort()
-    const effectiveRoles = effective.map(role => role.name).sort()
+  private normalize(profile: ProviderRecord): DirectoryUser {
+    const protectedUser = flag(profile.protected)
+    const directRoles = strings(profile.directRoles).slice().sort()
+    const effectiveRoles = strings(profile.effectiveRoles).slice().sort()
     const allowed = applicationRoles(directRoles)
-    const role = !protectedUser && allowed && ![...direct, ...effective].some(mapping => mapping.composite) &&
-      JSON.stringify(directRoles) === JSON.stringify(effectiveRoles)
+    const role = !protectedUser && allowed && JSON.stringify(directRoles) === JSON.stringify(effectiveRoles)
       ? accessRole(allowed) : null
+    if (profile.role !== role) throw new DirectoryProviderError('unavailable')
     return {
-      subject, username, firstName: nullableText(profile.firstName), lastName: nullableText(profile.lastName),
-      email: nullableText(profile.email), emailVerified: flag(profile.emailVerified), enabled: flag(profile.enabled),
-      role, directRoles, effectiveRoles, requiredActions: strings(profile.requiredActions ?? []),
-      marker, protected: protectedUser,
+      subject: text(profile.subject), username: protectedUser && profile.username === '' ? '' : text(profile.username),
+      firstName: nullableText(profile.firstName), lastName: nullableText(profile.lastName), email: nullableText(profile.email),
+      emailVerified: flag(profile.emailVerified), enabled: flag(profile.enabled), role, directRoles, effectiveRoles,
+      requiredActions: strings(profile.requiredActions), marker: nullableText(profile.marker), protected: protectedUser,
     }
   }
 
   async get(subject: string): Promise<DirectoryUser | null> {
     const profile = await this.json(this.usersPath(subject), true)
     if (profile === null) return null
-    const result = object(profile)
-    if (result.id !== subject) throw new DirectoryProviderError('unavailable')
-    return this.normalize(result)
+    const result = this.normalize(object(profile))
+    if (result.subject !== subject) throw new DirectoryProviderError('unavailable')
+    return result
   }
 
-  private async search(filters: Record<string, string>, accept: (profile: ProviderRecord) => boolean) {
+  private async search(filters: Record<string, string>) {
     const all: DirectoryUser[] = []
     const seen = new Set<string>()
     for (let first = 0; ; first += 100) {
-      const page = records(await this.json('/users?' + new URLSearchParams({
-        first: String(first), max: '100', briefRepresentation: 'false', ...filters,
-      })))
+      const page = records(await this.json('/users?' + new URLSearchParams({ first: String(first), max: '100', ...filters })))
+      if (page.length > 100) throw new DirectoryProviderError('unavailable')
       for (const profile of page) {
-        const subject = text(profile.id)
-        if (seen.has(subject)) throw new DirectoryProviderError('unavailable')
-        seen.add(subject)
-        if (accept(profile)) {
-          const current = await this.get(subject)
-          if (!current) throw new DirectoryProviderError('unavailable')
-          all.push(current)
-        }
+        const user = this.normalize(profile)
+        if (seen.has(user.subject)) throw new DirectoryProviderError('unavailable')
+        seen.add(user.subject)
+        all.push(user)
       }
       if (page.length < 100) return all
     }
   }
 
   async list(): Promise<DirectoryUser[]> {
-    const users = await this.search({}, profile => typeof profile.serviceAccountClientId !== 'string')
+    const users = await this.search({})
     return users.filter(user => user.role !== null && !user.protected)
   }
 
-  findByUsername(username: string) {
-    return this.search({ username, exact: 'true' },
-      profile => typeof profile.username === 'string' && profile.username.toLowerCase() === username.toLowerCase())
+  async findByUsername(username: string) {
+    const users = await this.search({ username })
+    if (users.some(user => user.username.toLowerCase() !== username.toLowerCase())) throw new DirectoryProviderError('unavailable')
+    return users
   }
 
-  findByEmail(email: string) {
-    return this.search({ email, exact: 'true' },
-      profile => typeof profile.email === 'string' && profile.email.toLowerCase() === email.toLowerCase())
+  async findByEmail(email: string) {
+    const users = await this.search({ email })
+    if (users.some(user => user.email?.toLowerCase() !== email.toLowerCase())) throw new DirectoryProviderError('unavailable')
+    return users
   }
 
   async createDisabled(input: DirectoryCreation) {
     const response = await this.request('/users', 'POST', {
-      username: input.username, firstName: input.firstName, lastName: input.lastName, email: input.email,
-      enabled: false, emailVerified: false, requiredActions: ['VERIFY_EMAIL', 'UPDATE_PASSWORD'],
-      attributes: { [markerAttribute]: [input.marker] },
+      username: input.username, firstName: input.firstName, lastName: input.lastName, email: input.email, marker: input.marker,
     })
-    const location = response?.headers.get('Location')
-    if (!location) throw new DirectoryProviderError('ambiguous')
-    const path = new URL(location, this.config.issuer.origin).pathname
-    if (!path.startsWith(this.realm + '/users/')) throw new DirectoryProviderError('ambiguous')
-    const id = path.slice((this.realm + '/users/').length)
-    if (!id || id.includes('/')) throw new DirectoryProviderError('ambiguous')
-    return id
+    try {
+      if (response?.status !== 201) throw new Error('Unexpected create status.')
+      return text(object(await response.json()).subject)
+    } catch {
+      throw new DirectoryProviderError('ambiguous')
+    }
   }
 
   private async managed(subject: string, allowIncomplete = false) {
     const user = await this.get(subject)
-    if (!user || user.protected ||
-        (!user.role && !(allowIncomplete && user.marker && !user.enabled && !user.directRoles.length && !user.effectiveRoles.length))) {
-      throw new DirectoryProviderError('rejected')
-    }
+    if (!user || user.protected) throw new DirectoryProviderError('rejected')
+    const provisioning = allowIncomplete && user.marker && !user.enabled && !user.emailVerified &&
+      !user.directRoles.length && !user.effectiveRoles.length &&
+      ['VERIFY_EMAIL', 'UPDATE_PASSWORD'].every(action => user.requiredActions.includes(action))
+    if (!user.role && !provisioning) throw new DirectoryProviderError('rejected')
     return user
   }
 
@@ -304,15 +269,7 @@ export class KeycloakDirectory {
     // The sole roleless write is assigning employee to a disabled provisioning identity.
     await this.managed(subject, role === 'employee' && assigned)
     if (role === 'employee' && !assigned) throw new DirectoryProviderError('rejected')
-    const rolePath = '/clients/' + pathId(await this.applicationClient()) + '/roles/' + role
-    const representation = object(await this.json(rolePath))
-    if (representation.name !== role || representation.composite !== false ||
-      representation.clientRole !== true || representation.containerId !== await this.applicationClient()) {
-      throw new DirectoryProviderError('unavailable')
-    }
-    await this.request(await this.mappingPath(subject), assigned ? 'POST' : 'DELETE', [{
-      id: text(representation.id), name: role, composite: false, clientRole: true, containerId: representation.containerId,
-    }])
+    await this.write(this.usersPath(subject) + '/role', 'PUT', { role, assigned })
   }
 
   async update(subject: string, patch: DirectoryPatch) {
@@ -326,28 +283,27 @@ export class KeycloakDirectory {
     if (patch.requiredActions !== undefined) allowed.requiredActions = patch.requiredActions
     if (patch.enabled !== undefined) allowed.enabled = patch.enabled
     if (!Object.keys(allowed).length) throw new DirectoryProviderError('rejected')
-    await this.request(this.usersPath(subject), 'PUT', allowed)
+    await this.write(this.usersPath(subject), 'PUT', allowed)
   }
 
   async logout(subject: string) {
     await this.managed(subject)
-    await this.request(this.usersPath(subject) + '/logout', 'POST')
+    await this.write(this.usersPath(subject) + '/logout', 'POST')
   }
 
   async sessions(subject: string): Promise<string[]> {
     await this.managed(subject)
-    return records(await this.json(this.usersPath(subject) + '/sessions')).map(entry => {
-      if (entry.userId !== subject) throw new DirectoryProviderError('unavailable')
-      return text(entry.id)
-    })
+    const sessions = strings(await this.json(this.usersPath(subject) + '/sessions'))
+    if (sessions.some(id => !id) || new Set(sessions).size !== sessions.length) throw new DirectoryProviderError('unavailable')
+    return sessions
   }
 
   async credentialEmail(subject: string, purpose: 'setup' | 'reset') {
     const user = await this.managed(subject)
     if (user.role !== 'employee' || !user.enabled || !user.email ||
-        (purpose === 'reset' && !user.emailVerified) ||
+        (purpose === 'reset' && (!user.emailVerified || user.requiredActions.includes('UPDATE_PASSWORD'))) ||
+        (purpose === 'setup' && (!user.marker || !user.requiredActions.includes('UPDATE_PASSWORD'))) ||
         (purpose !== 'setup' && purpose !== 'reset')) throw new DirectoryProviderError('rejected')
-    await this.request(this.usersPath(subject) + '/execute-actions-email?lifespan=900', 'PUT',
-      purpose === 'setup' ? ['VERIFY_EMAIL', 'UPDATE_PASSWORD'] : ['UPDATE_PASSWORD'])
+    await this.write(this.usersPath(subject) + '/credential-email', 'POST', { purpose })
   }
 }

@@ -5,9 +5,7 @@ const vite = 'http://localhost:5173'
 const realm = '/admin/realms/room-booking'
 const clientId = 'room-booking-app'
 
-if (process.env.KEYCLOAK_DIRECTORY_ENABLED === 'true') {
-  throw new Error('The directory permission boundary has not passed verification.')
-}
+const directoryEnabled = process.env.KEYCLOAK_DIRECTORY_ENABLED === 'true'
 
 async function request(path, options = {}) {
   const response = await fetch(keycloak + path, {
@@ -170,6 +168,122 @@ async function configureReader() {
   return serviceAccount
 }
 
+async function configureWriter() {
+  const id = 'room-booking-directory-writer'
+  const roleName = 'directory-access'
+  let writer = await findClient(id)
+  if (!directoryEnabled) {
+    if (writer) await write(`${realm}/clients/${writer.id}`, 'PUT', { enabled: false })
+    return
+  }
+  const secret = process.env.KEYCLOAK_DIRECTORY_WRITER_SECRET
+  if (!secret) throw new Error('KEYCLOAK_DIRECTORY_WRITER_SECRET is required.')
+  if (secret === readerSecret || secret === process.env.KEYCLOAK_CLIENT_SECRET) throw new Error('The directory writer requires a separate client secret.')
+  const configuration = {
+    clientId: id, enabled: false, protocol: 'openid-connect', publicClient: false,
+    clientAuthenticatorType: 'client-secret', secret, serviceAccountsEnabled: true,
+    standardFlowEnabled: false, implicitFlowEnabled: false, directAccessGrantsEnabled: false,
+    fullScopeAllowed: false, bearerOnly: false, authorizationServicesEnabled: false,
+    redirectUris: [], webOrigins: [],
+    attributes: {
+      'access.token.lifespan': '60', 'oauth2.device.authorization.grant.enabled': 'false',
+      'oidc.ciba.grant.enabled': 'false', 'standard.token.exchange.enabled': 'false',
+    },
+  }
+  if (writer) {
+    const existing = await json(`${realm}/clients/${writer.id}`)
+    if (existing.protocol !== 'openid-connect' || existing.publicClient || !existing.serviceAccountsEnabled ||
+      existing.standardFlowEnabled || existing.directAccessGrantsEnabled || existing.implicitFlowEnabled ||
+      existing.fullScopeAllowed || existing.authorizationServicesEnabled) {
+      throw new Error('Existing directory writer client is incompatible.')
+    }
+    await write(`${realm}/clients/${writer.id}`, 'PUT', { ...existing, ...configuration })
+  } else {
+    await write(`${realm}/clients`, 'POST', configuration)
+    writer = await findClient(id)
+  }
+  if (!writer) throw new Error('Directory writer client was not created.')
+  const path = `${realm}/clients/${writer.id}`
+  const serviceAccount = await json(`${path}/service-account-user`)
+  const management = await findClient('realm-management')
+  if (!management) throw new Error('Keycloak realm-management client is missing.')
+  for (const client of [management, current]) {
+    const roles = await json(`${realm}/users/${serviceAccount.id}/role-mappings/clients/${client.id}/composite`)
+    const scopeRoles = await json(`${path}/scope-mappings/clients/${client.id}/composite`)
+    if (roles.length || scopeRoles.length) throw new Error('Directory writer has unexpected management or application roles.')
+  }
+
+  // Only the built-in subject mapper and the two dedicated mappers are needed.
+  // In particular, the writer receives no kc-admin-api audience scope.
+  for (const kind of ['default-client-scopes', 'optional-client-scopes']) {
+    for (const scope of await json(`${path}/${kind}`)) {
+      if (kind === 'default-client-scopes' && scope.name === 'basic') continue
+      await request(`${path}/${kind}/${scope.id}`, { method: 'DELETE', headers })
+    }
+  }
+  const basic = (await json(`${realm}/client-scopes`)).find(scope => scope.name === 'basic')
+  if (!basic) throw new Error('Keycloak basic client scope is missing.')
+  if (!(await json(`${path}/default-client-scopes`)).some(scope => scope.id === basic.id)) {
+    await request(`${path}/default-client-scopes/${basic.id}`, { method: 'PUT', headers })
+  }
+
+  let roles = await json(`${path}/roles`)
+  if (roles.some(role => role.name !== roleName || role.composite || !role.clientRole)) {
+    throw new Error('Directory writer contains an unexpected client role.')
+  }
+  if (!roles.length) {
+    await write(`${path}/roles`, 'POST', { name: roleName })
+    roles = await json(`${path}/roles`)
+  }
+  const role = roles.find(role => role.name === roleName)
+  if (!role) throw new Error('Directory access role is missing.')
+  for (const mapping of [
+    `${realm}/users/${serviceAccount.id}/role-mappings/clients/${writer.id}`,
+    `${path}/scope-mappings/clients/${writer.id}`,
+  ]) {
+    const assigned = await json(mapping)
+    if (assigned.some(entry => entry.id !== role.id)) throw new Error('Unexpected directory access role mapping.')
+    if (!assigned.some(entry => entry.id === role.id)) await write(mapping, 'POST', [role])
+  }
+
+  const mappers = [
+    { name: 'Room Booking directory audience', protocol: 'openid-connect', protocolMapper: 'oidc-audience-mapper', config: {
+      'included.client.audience': id, 'access.token.claim': 'true', 'id.token.claim': 'false',
+    } },
+    { name: 'Room Booking directory access role', protocol: 'openid-connect', protocolMapper: 'oidc-usermodel-client-role-mapper', config: {
+      'usermodel.clientRoleMapping.clientId': id, 'claim.name': `resource_access.${id}.roles`,
+      'jsonType.label': 'String', multivalued: 'true', 'access.token.claim': 'true', 'id.token.claim': 'false',
+      'userinfo.token.claim': 'false',
+    } },
+  ]
+  const models = `${path}/protocol-mappers/models`
+  const existingMappers = await json(models)
+  if (existingMappers.some(entry => !mappers.some(mapper => mapper.name === entry.name))) {
+    throw new Error('Directory writer contains an unexpected protocol mapper.')
+  }
+  for (const mapper of mappers) {
+    const existing = existingMappers.find(entry => entry.name === mapper.name)
+    await write(existing ? `${models}/${existing.id}` : models, existing ? 'PUT' : 'POST', { ...existing, ...mapper })
+  }
+
+  await write(path, 'PUT', { enabled: true })
+  try {
+    const response = await request('/realms/room-booking/protocol/openid-connect/token', {
+      method: 'POST', body: new URLSearchParams({ grant_type: 'client_credentials', client_id: id, client_secret: secret }),
+    })
+    const { access_token: accessToken } = await response.json()
+    const auth = { Authorization: `Bearer ${accessToken}` }
+    await request('/realms/room-booking/room-booking-directory/users?first=0&max=1', { headers: auth })
+    const directAdmin = await fetch(`${keycloak}${realm}/users?max=1`, {
+      headers: { Host: authority, ...auth }, redirect: 'error', signal: AbortSignal.timeout(10_000),
+    })
+    if (![401, 403].includes(directAdmin.status)) throw new Error('Directory writer has unexpected Admin API access.')
+  } catch (error) {
+    await write(path, 'PUT', { enabled: false })
+    throw error
+  }
+}
+
 async function configurePermissions(reader) {
   await write(realm, 'PUT', { adminPermissionsEnabled: true })
   const client = await findClient('admin-permissions')
@@ -307,3 +421,4 @@ if (process.env.KEYCLOAK_DEV_MAILPIT_ENABLED === 'true') {
 await write(realm, 'PUT', realmSettings)
 await configureStepUp()
 await configureDevelopmentAdministrator(roles)
+await configureWriter()
