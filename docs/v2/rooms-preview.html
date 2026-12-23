@@ -1,0 +1,1496 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Altiplano — Rooms and booking operations</title>
+<style>
+@font-face {
+  font-family: Instrument Sans;
+  src: url('../../node_modules/@fontsource/instrument-sans/files/instrument-sans-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Instrument Sans;
+  src: url('../../node_modules/@fontsource/instrument-sans/files/instrument-sans-latin-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: Instrument Serif;
+  src: url('../../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2') format('woff2');
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: Instrument Serif;
+  src: url('../../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-italic.woff2') format('woff2');
+  font-style: italic;
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  --base: light-dark(#f3efe4,#1c231e);
+  --paper: light-dark(#fffcf4,#273229);
+  --ink: light-dark(#25342a,#f2eddf);
+  --muted: light-dark(#596359,#c0c7b8);
+  --line: light-dark(#dfd8c7,#465345);
+  --accent: light-dark(#36563e,#b8d2af);
+  --active: light-dark(#f1e8cf,#423a27);
+  --green: light-dark(#e8f1e1,#2e4936);
+  --green-ink: light-dark(#31543d,#c4e6c8);
+  --red: light-dark(#f3e7df,#4a3530);
+  --red-ink: light-dark(#80503e,#f0c1aa);
+  --neutral: light-dark(#eeeae1,#384039);
+  --display: 'Instrument Serif',Georgia,serif;
+  --sans: 'Instrument Sans',system-ui,sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--base);
+  color: var(--ink);
+  font: 15px/1.5 var(--sans);
+}
+[hidden] {
+  display: none!important;
+}
+h1,h2,h3,p {
+  margin: 0;
+}
+h1,h2,h3 {
+  font-family: var(--display);
+  font-weight: 400;
+  line-height: 1.06;
+}
+h2 {
+  font-size: 34px;
+}
+h3 {
+  font-size: 26px;
+}
+button,input,select,textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  min-height: 41px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  padding: 9px 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  text-align: center;
+}
+button:hover:not(:disabled) {
+  background: var(--active);
+}
+button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+button.primary {
+  background: #294934;
+  color: #fff8e8;
+  border-color: #62836b;
+}
+button.primary:hover:not(:disabled) {
+  background: #36563e;
+}
+button.danger {
+  background: var(--red);
+  color: var(--red-ink);
+  border-color: var(--red-ink);
+}
+button.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+input:not([type=checkbox]),select,textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  padding: 8px 10px;
+}
+textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+input[type=checkbox] {
+  accent-color: #527851;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+label.field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+small,.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+.icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0,1fr);
+  min-height: 100dvh;
+}
+.sidebar {
+  background: var(--paper);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 19px;
+  padding: 22px 12px;
+  min-height: 100dvh;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100dvh;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  letter-spacing: -.04em;
+  font-weight: 600;
+  padding: 0 5px;
+}
+.mark {
+  width: 35px;
+  height: 35px;
+  border-radius: 9px;
+  background: #233d2c;
+  color: #f6d994;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.nav {
+  display: grid;
+  gap: 4px;
+}
+.nav h2 {
+  font: 600 12px var(--sans);
+  color: var(--muted);
+  margin: 13px 8px 4px;
+}
+.nav button {
+  justify-content: flex-start;
+  text-align: left;
+  border-color: transparent;
+  background: transparent;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 12px 9px;
+}
+.nav button[aria-current=page] {
+  background: var(--active);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.account {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 3px 0;
+  line-height: 1.25;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  background: var(--active);
+  border-radius: 50%;
+  color: var(--ink);
+  flex: none;
+}
+.content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.content main {
+  flex: 1;
+  min-width: 0;
+}
+.top {
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  min-height: 67px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 30px;
+  color: var(--muted);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.controls label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+}
+.controls select {
+  min-height: 34px;
+  width: auto;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.hero {
+  position: relative;
+  isolation: isolate;
+  background: #1b2b21;
+  min-height: 202px;
+  padding: 28px 36px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  color: #fff8e8;
+  overflow: hidden;
+}
+.hero::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 15%;
+  background: url('../../apps/web/src/assets/altiplano.webp') 66% 52%/cover no-repeat;
+  z-index: -2;
+}
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg,#1b2b21 4%,#1b2b21e8 35%,#1b2b2140 100%),linear-gradient(0deg,#152017b0,transparent);
+  z-index: -1;
+}
+.hero h1 {
+  font-size: clamp(42px,5vw,66px);
+  letter-spacing: -.025em;
+  line-height: 1;
+}
+.hero h1 em {
+  color: #f4cb77;
+  font-weight: 400;
+}
+.hero p {
+  color: #eee7d2;
+  margin-top: 9px;
+}
+.hero button {
+  flex: none;
+}
+.body {
+  padding: 28px 36px 36px;
+  flex: 1;
+  min-width: 0;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.heading p {
+  margin-top: 5px;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.panel {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  min-width: 0;
+  overflow: hidden;
+}
+.pad {
+  padding: 20px;
+}
+.filters {
+  display: grid;
+  grid-template-columns: minmax(160px,1.5fr) repeat(3,minmax(105px,1fr));
+  gap: 10px;
+  padding: 15px;
+  border-bottom: 1px solid var(--line);
+  align-items: end;
+}
+.filters.five {
+  grid-template-columns: repeat(5,minmax(110px,1fr));
+}
+.filters .amenities-filter {
+  grid-column: 1/-1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 18px;
+  align-items: center;
+}
+.filters .amenities-filter strong {
+  font-size: 13px;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  table-layout: auto;
+}
+.table th {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: left;
+  background: var(--base);
+  padding: 11px 15px;
+  font-weight: 600;
+}
+.table td {
+  padding: 16px 15px;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.table td:last-child,.table th:last-child {
+  text-align: right;
+}
+.table td b {
+  display: block;
+  font-weight: 600;
+}
+.table .meta {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.table .mobile-label {
+  display: none;
+}
+.identity {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+}
+.room-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--green);
+  color: var(--green-ink);
+  flex: none;
+}
+.room-icon .icon {
+  width: 23px;
+  height: 23px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 20px;
+  background: var(--neutral);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.chip.active,.chip.upcoming,.chip.available,.chip.completed {
+  background: var(--green);
+  color: var(--green-ink);
+}
+.chip.inactive,.chip.canceled,.chip.occupied {
+  background: var(--red);
+  color: var(--red-ink);
+}
+.chip.in_progress,.chip.closed,.chip.maintenance {
+  background: var(--active);
+  color: var(--ink);
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+  flex: none;
+}
+.tag-row {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.tag {
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 6px;
+  color: var(--muted);
+}
+.pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 13px 15px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.pager button {
+  min-height: 34px;
+  padding: 6px 10px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  gap: 16px;
+}
+.details {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.details dl {
+  display: grid;
+  grid-template-columns: minmax(100px,.8fr) minmax(0,1fr);
+  gap: 11px;
+  margin: 0;
+}
+.details dt {
+  color: var(--muted);
+}
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 20px;
+  flex-wrap: wrap;
+}
+.detail-head .room-icon {
+  width: 54px;
+  height: 54px;
+}
+.detail-head h2 {
+  font-size: 42px;
+}
+.detail-head .actions {
+  margin-left: auto;
+}
+.notice {
+  padding: 13px 15px;
+  border-radius: 9px;
+  background: var(--active);
+  border: 1px solid var(--line);
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 14px;
+}
+.notice .icon {
+  color: var(--accent);
+  margin-top: 2px;
+}
+.subtle {
+  padding: 10px 0;
+  color: var(--muted);
+}
+.week {
+  display: grid;
+  gap: 0;
+}
+.day {
+  display: grid;
+  grid-template-columns: minmax(100px,.7fr) minmax(0,2fr);
+  gap: 14px;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+.day:first-child {
+  border: 0;
+}
+.day strong {
+  font-weight: 600;
+}
+.windows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.window {
+  background: var(--green);
+  color: var(--green-ink);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 13px;
+}
+.closure {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.closure:first-of-type {
+  border: none;
+}
+.footer {
+  padding: 15px 36px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  background: var(--paper);
+}
+.empty {
+  padding: 42px 16px;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+}
+.empty .icon {
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+}
+.room-cards {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.room-card {
+  padding: 15px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.room-card.selected {
+  border: 2px solid var(--accent);
+  padding: 14px;
+}
+.room-card h3 {
+  font-size: 29px;
+}
+.room-card .identity {
+  align-items: flex-start;
+}
+.room-card button {
+  text-align: left;
+  justify-content: space-between;
+}
+.availability {
+  margin-top: 20px;
+}
+.agenda {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 8px;
+  margin-top: 15px;
+}
+.slot {
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+  padding: 10px;
+  background: var(--green);
+  color: var(--green-ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+}
+.slot.occupied {
+  background: var(--red);
+  color: var(--red-ink);
+}
+.slot.closed {
+  background: var(--active);
+  color: var(--ink);
+}
+.slot.past {
+  background: var(--neutral);
+  color: var(--muted);
+}
+.slot:disabled {
+  opacity: 1;
+}
+.slot b {
+  font-weight: 600;
+}
+.history-row {
+  padding: 13px 0;
+  display: grid;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.history-row:last-child {
+  border-bottom: 0;
+}
+.history-row strong {
+  font-weight: 600;
+}
+.dialog {
+  width: min(550px,calc(100% - 28px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0;
+  box-shadow: 0 15px 70px #111a;
+  z-index: 10;
+}
+.dialog.wide {
+  width: min(710px,calc(100% - 28px));
+}
+.dialog::backdrop {
+  background: #101810a0;
+  backdrop-filter: blur(3px);
+}
+.dialog-head {
+  padding: 20px 21px 13px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.dialog-head h2 {
+  font-size: 35px;
+}
+.dialog-head button {
+  min-width: 40px;
+  padding: 8px;
+}
+.dialog-body {
+  padding: 4px 21px 20px;
+  display: grid;
+  gap: 13px;
+}
+.dialog-foot {
+  border-top: 1px solid var(--line);
+  padding: 15px 21px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.form-grid .full {
+  grid-column: 1/-1;
+}
+.checkboxes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.error {
+  color: var(--red-ink);
+  background: var(--red);
+  padding: 10px;
+  border-radius: 7px;
+}
+.week-edit {
+  display: grid;
+  gap: 8px;
+}
+.day-edit {
+  display: grid;
+  grid-template-columns: 94px minmax(0,1fr) auto;
+  gap: 8px;
+  padding: 9px 0;
+  align-items: start;
+  border-bottom: 1px solid var(--line);
+}
+.day-edit label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+}
+.window-edit {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-bottom: 7px;
+}
+.window-edit select {
+  width: 100%;
+  min-width: 0;
+}
+.window-edit button {
+  padding: 6px;
+  min-width: 34px;
+}
+.impact {
+  display: grid;
+  gap: 11px;
+}
+.toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 20;
+  max-width: min(360px,calc(100% - 40px));
+  padding: 13px 14px;
+  background: var(--green);
+  color: var(--green-ink);
+  border: 1px solid var(--accent);
+  border-radius: 11px;
+  box-shadow: 0 8px 30px #0004;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.toast button {
+  margin-left: auto;
+  min-height: 30px;
+  padding: 4px 8px;
+  background: transparent;
+}
+.state-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.state-tools select {
+  width: auto;
+  min-height: 36px;
+}
+.audit-summary {
+  max-width: 48ch;
+  overflow-wrap: anywhere;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0,0,0,0);
+  white-space: nowrap;
+  border: 0;
+}
+@media(max-width:1100px) {
+  .shell {
+    grid-template-columns: 180px minmax(0,1fr);
+  }
+  .body,.hero {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .filters,.filters.five {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  .room-cards {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  .agenda {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+  }
+  .table td,.table th {
+    padding: 12px 9px;
+  }
+}
+@media(max-width:760px) {
+  .shell {
+    display: block;
+  }
+  .sidebar {
+    height: auto;
+    min-height: 0;
+    position: static;
+    padding: 12px;
+    gap: 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .nav {
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+  }
+  .nav h2 {
+    grid-column: 1/-1;
+    margin: 8px 4px 2px;
+  }
+  .nav button {
+    font-size: 13px;
+    padding: 8px;
+    justify-content: center;
+  }
+  .sidebar .account {
+    display: none;
+  }
+  .top,.hero,.body,.footer {
+    padding-left: 15px;
+    padding-right: 15px;
+  }
+  .top {
+    min-height: 55px;
+  }
+  .hero {
+    min-height: 172px;
+    display: grid;
+    align-content: end;
+    justify-items: start;
+    gap: 11px;
+  }
+  .hero h1 {
+    font-size: 45px;
+  }
+  .body {
+    padding-top: 21px;
+  }
+  .grid,.room-cards {
+    grid-template-columns: 1fr;
+  }
+  .agenda {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  .detail-head .actions {
+    margin-left: 0;
+  }
+  .detail-head h2 {
+    font-size: 35px;
+  }
+  .table,.table tbody,.table tr,.table td {
+    display: block;
+    text-align: left!important;
+  }
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0,0,0,0);
+  }
+  .table tr {
+    padding: 10px 12px;
+    border-top: 1px solid var(--line);
+  }
+  .table td {
+    border: 0;
+    padding: 6px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .table td:first-child {
+    display: block;
+  }
+  .table td:last-child button {
+    width: 100%;
+  }
+  .table .mobile-label {
+    display: inline;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .day-edit {
+    grid-template-columns: 1fr auto;
+  }
+  .day-edit .edit-windows {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .form-grid,.checkboxes {
+    gap: 10px;
+  }
+  .closure .actions {
+    justify-content: flex-end;
+  }
+  .toast {
+    bottom: 10px;
+    right: 10px;
+    max-width: calc(100% - 20px);
+  }
+}
+@media(max-width:360px) {
+  .filters,.filters.five,.form-grid,.checkboxes {
+    grid-template-columns: 1fr;
+  }
+  .agenda {
+    grid-template-columns: 1fr;
+  }
+  .top {
+    gap: 5px;
+  }
+  .day {
+    grid-template-columns: 1fr;
+  }
+  .closure {
+    grid-template-columns: 1fr;
+  }
+  .closure .actions {
+    justify-content: flex-start;
+  }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="mark" data-icon="mountain"></span>Room Booking</div>
+    <nav class="nav" aria-label="Preview navigation" id="nav"></nav>
+    <div class="account"><span class="avatar" data-icon="user"></span><span><strong id="account-name">Office Administrator</strong><br><small id="account-role">Administrator</small></span></div>
+  </aside>
+  <div class="content">
+    <header class="top"><span id="crumb">Administration / Rooms</span><div class="controls"><span>Design preview · sample data</span><label>Theme<select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label><label>Role<select id="role"><option value="admin">Administrator</option><option value="employee">Employee</option></select></label></div></header>
+    <main id="main" tabindex="-1"></main>
+    <footer class="footer"><span>Bolivia time · UTC−4</span><span>Interactive design preview · changes are temporary</span></footer>
+  </div>
+</div>
+<dialog id="dialog" class="dialog" aria-labelledby="dialog-title"><form id="dialog-form"><header class="dialog-head"><h2 id="dialog-title"></h2><button type="button" id="close-dialog" aria-label="Close dialog">×</button></header><div id="dialog-body" class="dialog-body"></div><footer class="dialog-foot"><button type="button" id="cancel-dialog">Cancel</button><button type="submit" class="primary" id="confirm-dialog">Save</button></footer></form></dialog>
+<div id="toast" class="toast" hidden role="status"><span id="toast-message"></span><button type="button" id="dismiss-toast" aria-label="Dismiss notification">×</button></div>
+<script>
+"use strict";
+const icons = { mountain: "<path d=\"m2 18 6-10 4 6 3-4 7 8Z\"/><path d=\"m6 12 2-4 3 4\"/>", calendar: "<rect x=\"3\" y=\"5\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 10h18M8 3v4M16 3v4\"/>", book: "<rect x=\"4\" y=\"5\" width=\"16\" height=\"16\" rx=\"2\"/><path d=\"m8 13 3 3 5-6M8 3v4M16 3v4\"/>", room: "<path d=\"M4 20V4h16v16M2 20h20M8 9h8v6H8z\"/>", list: "<path d=\"M5 6h14M5 12h14M5 18h14\"/>", shield: "<path d=\"m12 3 8 3v7c0 4-5 7-8 8-3-1-8-4-8-8V6z\"/><path d=\"m9 12 2 2 4-4\"/>", user: "<circle cx=\"12\" cy=\"8\" r=\"3\"/><path d=\"M5 20v-3c0-5 14-5 14 0v3\"/>", back: "<path d=\"m11 5-7 7 7 7M4 12h16\"/>", alert: "<path d=\"M12 3 2 20h20Z\"/><path d=\"M12 9v4M12 16h.01\"/>", plus: "<path d=\"M12 5v14M5 12h14\"/>", clock: "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>" };
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.room}</svg>`;
+const $ = id => document.getElementById(id), esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+const amenities = { display: "Display", whiteboard: "Whiteboard", video_conferencing: "Video conferencing", wifi: "Wi-Fi", accessible: "Accessible" };
+const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const initialWeek = () => days.map((_, i) => i < 5 ? [["08:00", "18:00"]] : []);
+const sampleDate = "2030-01-07";
+const sampleNow = { date: "2030-01-06", time: "16:30" };
+const employeeIds = { "Office Administrator": "employee-001", "Ana Rivera": "employee-002", "Mateo Quispe": "employee-003" };
+const rooms = [{ id: "room-andes", name: "Andes", location: "North wing \u00B7 Floor 2", capacity: 8, amenities: ["display", "whiteboard", "wifi"], active: true, week: initialWeek(), closures: [{ id: "closure-1", date: sampleDate, start: "12:00", end: "13:00", kind: "maintenance", reason: "Display installation" }] }, { id: "room-sajama", name: "Sajama", location: "East wing \u00B7 Floor 1", capacity: 12, amenities: ["display", "video_conferencing", "accessible"], active: true, week: initialWeek(), closures: [] }, { id: "room-tunari", name: "Tunari", location: "South wing \u00B7 Floor 3", capacity: 4, amenities: ["whiteboard", "wifi"], active: false, week: initialWeek(), closures: [] }];
+rooms[0].week[0] = [["08:00", "12:00"], ["13:00", "18:00"]];
+const bookings = [{ id: "booking-1", employee: "Ana Rivera", room: "room-andes", roomName: "Andes", location: "North wing \u00B7 Floor 2", date: sampleDate, start: "10:00", end: "11:00", title: "Sprint planning", status: "upcoming", version: 1, events: ["Confirmed \u00B7 Andes \u00B7 Jan 7, 10:00\u201311:00"] }, { id: "booking-2", employee: "Mateo Quispe", room: "room-andes", roomName: "Andes", location: "North wing \u00B7 Floor 2", date: sampleDate, start: "14:00", end: "14:30", title: "Private meeting", status: "upcoming", version: 1, events: ["Confirmed \u00B7 Andes \u00B7 Jan 7, 14:00\u201314:30"] }, { id: "booking-3", employee: "Ana Rivera", room: "room-tunari", roomName: "Tunari", location: "South wing \u00B7 Floor 3", date: "2029-12-18", start: "09:00", end: "09:30", title: "Project catch-up", status: "completed", version: 1, events: ["Confirmed \u00B7 Tunari \u00B7 Dec 18, 09:00\u201309:30"] }, { id: "booking-4", employee: "Ana Rivera", room: "room-sajama", roomName: "Sajama", location: "East wing \u00B7 Floor 1", date: "2030-01-04", start: "10:30", end: "11:00", title: "Review", status: "canceled", version: 2, events: ["Confirmed \u00B7 Sajama \u00B7 Jan 4, 10:30\u201311:00", "Canceled \u00B7 Jan 3, 09:15"] }, { id: "booking-5", employee: "Ana Rivera", room: "room-sajama", roomName: "Sajama", location: "East wing \u00B7 Floor 1", date: "2030-01-08", start: "15:00", end: "16:00", title: "Design review", status: "upcoming", version: 1, events: ["Confirmed \u00B7 Sajama \u00B7 Jan 8, 15:00\u201316:00"] }];
+const audit = [{ area: "schedule", action: "closure_create", target: "room-andes", actor: "employee-001", outcome: "completed", date: "2029-12-28", time: "15:40", reason: "Display installation", summary: "Jan 7 \u00B7 12:00\u201313:00 \u00B7 Maintenance" }, { area: "room", action: "deactivate", target: "room-tunari", actor: "employee-001", outcome: "completed", date: "2029-12-27", time: "11:20", reason: "Renovation", summary: "Active \u2192 Inactive" }, { area: "user", action: "promote", target: "employee-002", actor: "employee-001", outcome: "completed", date: "2029-12-23", time: "09:10", reason: "Office administration", summary: "Employee \u2192 Administrator" }];
+const state = { view: "rooms", role: "admin", room: "room-andes", date: sampleDate, filters: {}, page: 1, previewState: "ready" };
+const navItems = [["availability", "Availability", "calendar"], ["history", "My bookings", "book"], ["rooms", "Rooms", "room"], ["adminBookings", "Bookings", "list"], ["audit", "Audit history", "shield"]];
+const actorName = () => state.role === "admin" ? "Office Administrator" : "Ana Rivera";
+const isAdminView = v => ["rooms", "detail", "schedule", "adminBookings", "audit"].includes(v);
+const getRoom = id => rooms.find(r => r.id === id);
+const selectedRoom = () => getRoom(state.room);
+const timeMinutes = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+const timeLabel = n => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+const overlap = (a, b, c, d) => a < d && b > c;
+const isPast = (date, time) => date < sampleNow.date || (date === sampleNow.date && time <= sampleNow.time);
+const dayIndex = date => (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
+const statusText = s => ({ active: "Active", inactive: "Inactive", upcoming: "Upcoming", completed: "Completed", canceled: "Canceled", in_progress: "In progress", closed: "Closed", available: "Available", occupied: "Occupied", past: "Past", maintenance: "Maintenance" })[s] || s;
+const chip = s => `<span class="chip ${esc(s)}"><span class="dot"></span>${esc(statusText(s))}</span>`;
+const tags = values => `<span class="tag-row">${values.length ? values.map(a => `<span class="tag">${esc(amenities[a])}</span>`).join("") : "<span class=\"muted\">None recorded</span>"}</span>`;
+const label = (name, field) => `<label class="field">${name}${field}</label>`;
+const input = (name, value = "", extra = "") => `<input name="${name}" value="${esc(value)}" ${extra}>`;
+const options = (items, selected) => items.map(([v, t]) => `<option value="${esc(v)}" ${v === selected ? "selected" : ""}>${esc(t)}</option>`).join("");
+const select = (name, items, value = "", extra = "") => `<select name="${name}" ${extra}>${options(items, value)}</select>`;
+const roomOptions = admin => [["", "All rooms"], ...rooms.filter(r => admin || bookings.some(b => b.employee === actorName() && b.room === r.id)).map(r => [r.id, r.name])];
+const dateLabel = d => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(d + "T12:00:00Z"));
+const button = (text, action, classes = "", attrs = "") => `<button type="button" class="${classes}" data-action="${action}" ${attrs}>${text}</button>`;
+const hero = (title, em, subtitle, action = "") => `<section class="hero"><div><h1>${title} <em>${em}</em></h1><p>${subtitle}</p></div>${action}</section>`;
+const body = content => `<div class="body">${content}</div>`;
+const empty = (title, message, action = "") => `<div class="empty">${icon("room")}<h3>${title}</h3><p class="muted">${message}</p>${action}</div>`;
+const notice = message => `<div class="notice">${icon("alert")}<span>${message}</span></div>`;
+const cell = (name, content) => `<td><span class="mobile-label">${name}</span>${content}</td>`;
+const nameRoom = r => `<div class="identity"><span class="room-icon">${icon("mountain")}</span><div><b>${esc(r.name)}</b><span class="meta">${esc(r.location || "Location not set")}</span></div></div>`;
+function showToast(message) {
+    $("toast-message").textContent = message;
+    $("toast").hidden = false;
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => $("toast").hidden = true, 5000);
+}
+function log(area, action, target, reason, summary) {
+    audit.unshift({ area, action, target, actor: "employee-001", outcome: "completed", date: "2030-01-06", time: "16:30", reason, summary });
+}
+function matchesRoom(r) {
+    const f = state.filters;
+    return (!f.q || `${r.name} ${r.location || ""}`.toLowerCase().includes(f.q.toLowerCase())) && (!f.location || (r.location || "").toLowerCase().includes(f.location.toLowerCase())) && (!f.capacity || r.capacity >= Number(f.capacity)) && (!f.status || r.active === (f.status === "active")) && (!f.amenities?.length || f.amenities.every(a => r.amenities.includes(a)));
+}
+function pageRows(list, render) {
+    const size = 5, total = list.length, max = Math.max(1, Math.ceil(total / size));
+    state.page = Math.min(state.page, max);
+    const start = (state.page - 1) * size;
+    return { rows: list.slice(start, start + size).map(render).join(""), pager: `<div class="pager"><span>${total ? `${start + 1}–${Math.min(start + size, total)} of ${total}` : "0 results"}</span><div class="actions">${button("Previous", "prev", "", state.page === 1 ? "disabled" : "")}${button("Next", "next", "", state.page === max ? "disabled" : "")}</div></div>` };
+}
+function roomFilters(admin = true) {
+    const f = state.filters;
+    return `<div class="filters">${label("Search rooms", input("q", f.q || "", "type=\"search\" placeholder=\"Name or location\""))}${label("Location", input("location", f.location || "", "placeholder=\"Any location\""))}${label("Minimum capacity", input("capacity", f.capacity || "", "type=\"number\" min=\"1\" max=\"1000\" placeholder=\"Any\""))}${admin ? label("Status", select("status", [["", "All statuses"], ["active", "Active"], ["inactive", "Inactive"]], f.status || "")) : label("Date", input("date", state.date, "type=\"date\""))}<div class="amenities-filter"><strong>Amenities</strong>${Object.entries(amenities).map(([key, value]) => `<label class="check"><input type="checkbox" name="amenities" value="${key}" ${f.amenities?.includes(key) ? "checked" : ""}>${value}</label>`).join("")}</div></div>`;
+}
+function stateControl() {
+    return `<div class="state-tools"><label class="field">Preview state ${select("previewState", [["ready", "Ready"], ["loading", "Loading"], ["error", "Unavailable"], ["empty", "Empty"], ["denied", "Access denied"]], state.previewState)}</label></div>`;
+}
+function renderRooms() {
+    const list = rooms.filter(matchesRoom).sort((a, b) => a.name.localeCompare(b.name));
+    const { rows, pager } = pageRows(list, r => `<tr><td>${nameRoom(r)}</td>${cell("Capacity", `<b>${r.capacity ?? "Not set"}</b>`)}${cell("Amenities", tags(r.amenities))}${cell("Status", chip(r.active ? "active" : "inactive"))}<td>${button("Details", "detail", "", `data-id="${esc(r.id)}" aria-label="Details for ${esc(r.name)}"`)}</td></tr>`);
+    return hero("Rooms", "& spaces", "Configure meeting rooms and how they can be reserved.", button(`${icon("plus")} Add room`, "addRoom", "primary")) + body(`<div class="heading"><div><h2>Room directory</h2><p class="muted">${rooms.filter(r => r.active).length} active rooms · ${rooms.length} total</p></div>${stateControl()}</div><section class="panel" aria-label="Room directory">${roomFilters()}${state.previewState === "denied" ? empty("Access denied", "Administrator access is required.", button("Check access", "retry")) : state.previewState === "loading" ? empty("Loading rooms\u2026", "Retrieving the room directory.") : state.previewState === "error" ? empty("Directory unavailable", "The room directory could not be retrieved.", button("Retry", "retry")) : state.previewState === "empty" || !list.length ? empty("No matching rooms", "Try different filters or add a room.", button("Clear filters", "clear")) : `<table class="table"><thead><tr><th>Room</th><th>Capacity</th><th>Amenities</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>${pager}`}</section>`);
+}
+function activeBookings(room) {
+    return bookings.filter(b => b.room === room.id && (b.status === "upcoming" || b.status === "in_progress"));
+}
+function renderDetail() {
+    const r = selectedRoom();
+    return body(`${button(`${icon("back")} Room directory`, "rooms")}<div class="detail-head"><span class="room-icon">${icon("mountain")}</span><div><h2>${esc(r.name)}</h2><p class="muted">${esc(r.location || "Location not set")}</p></div>${chip(r.active ? "active" : "inactive")}<div class="actions">${button("Edit room", "editRoom")}${button(r.active ? "Deactivate room" : "Activate room", "statusRoom", r.active ? "danger" : "primary")}</div></div>${!r.active ? notice("This room is inactive. Existing reservations and history are retained.") : ""}<div class="grid" style="margin-top:16px"><section class="panel pad details"><h3>Room profile</h3><dl><dt>Room ID</dt><dd>${esc(r.id)}</dd><dt>Capacity</dt><dd>${r.capacity ?? "Not set"}${r.capacity ? " people" : ""}</dd><dt>Location</dt><dd>${esc(r.location || "Not set")}</dd><dt>Amenities</dt><dd>${tags(r.amenities)}</dd></dl></section><section class="panel pad details"><h3>Reservation policy</h3><dl><dt>Upcoming reservations</dt><dd>${activeBookings(r).length}</dd><dt>Office time</dt><dd>America/La_Paz</dd><dt>Booking lengths</dt><dd>30, 60 or 90 min</dd><dt>Closure records</dt><dd>${r.closures.length}</dd></dl>${button("Manage opening hours & closures", "schedule", "primary")}</section></div>`);
+}
+function renderSchedule() {
+    const r = selectedRoom();
+    const closures = r.closures.filter(c => (!state.filters.from || c.date >= state.filters.from) && (!state.filters.to || c.date <= state.filters.to)).sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+    return body(`${button(`${icon("back")} ${esc(r.name)} details`, "detail")}<div class="detail-head"><span class="room-icon">${icon("calendar")}</span><div><h2>Opening hours</h2><p class="muted">${esc(r.name)} · America/La_Paz (UTC−4)</p></div>${chip(r.active ? "active" : "inactive")}</div>${notice("Existing confirmed reservations stay in place when hours change. Review the affected times before confirming.")}<div class="grid" style="margin-top:16px"><section class="panel pad details"><div class="heading"><h3>Weekly schedule</h3>${button("Edit hours", "editWeek")}</div><div class="week">${r.week.map((windows, i) => `<div class="day"><strong>${days[i]}</strong><div class="windows">${windows.length ? windows.map(([a, b]) => `<span class="window">${a}–${b}</span>`).join("") : "<span class=\"muted\">Closed</span>"}</div></div>`).join("")}</div></section><section class="panel pad details"><div class="heading"><h3>Closures & maintenance</h3>${button(`${icon("plus")} Add closure`, "addClosure", "primary")}</div><div class="form-grid">${label("From date", input("from", state.filters.from || "", "type=\"date\""))}${label("To date", input("to", state.filters.to || "", "type=\"date\""))}</div>${closures.length ? closures.map(c => `<div class="closure"><div><strong>${esc(dateLabel(c.date))} · ${c.start}–${c.end}</strong><p class="muted">${esc(c.reason)}</p>${chip(c.kind)}</div><div class="actions">${button("Edit", "editClosure", "", `data-id="${c.id}"`)}${button("Remove", "removeClosure", "danger", `data-id="${c.id}"`)}</div></div>`).join("") : empty("No closures", "Add a holiday or maintenance window.")}</section></div>`);
+}
+function effective(room, date, start, end) {
+    return room.active && room.week[dayIndex(date)]?.some(([a, b]) => start >= a && end <= b) && !room.closures.some(c => c.date === date && overlap(start, end, c.start, c.end));
+}
+function slotStatus(room, date, start, end, skip = "") {
+    if (isPast(date, start))
+        return "past";
+    if (bookings.some(b => b.id !== skip && b.room === room.id && b.date === date && ["upcoming", "in_progress"].includes(b.status) && overlap(start, end, b.start, b.end)))
+        return "occupied";
+    return effective(room, date, start, end) ? "available" : "closed";
+}
+function visibleSlots(room, date) {
+    const occupied = bookings.filter(b => b.room === room.id && b.date === date && ["upcoming", "in_progress"].includes(b.status));
+    const weekly = room.week[dayIndex(date)] || [];
+    const ranges = [...weekly, ...occupied.map(b => [b.start, b.end])];
+    if (!ranges.length)
+        return [];
+    const start = Math.min(...ranges.map(r => timeMinutes(r[0]))), end = Math.max(...ranges.map(r => timeMinutes(r[1])));
+    let slots = [];
+    for (let minute = start; minute < end; minute += 30) {
+        const a = timeLabel(minute), b = timeLabel(minute + 30);
+        slots.push({ start: a, end: b, status: slotStatus(room, date, a, b) });
+    }
+    return !occupied.length && !slots.some(slot => effective(room, date, slot.start, slot.end)) ? [] : slots;
+}
+function renderAvailability() {
+    let list = rooms.filter(r => r.active && matchesRoom(r));
+    let selected = list.find(r => r.id === state.room) || list[0];
+    if (selected)
+        state.room = selected.id;
+    const slots = selected ? visibleSlots(selected, state.date) : [];
+    return hero("Find a", "room", "Choose a room for your next meeting.") + body(`<div class="heading"><h2>Available rooms</h2><span class="muted">${esc(dateLabel(state.date))} · Bolivia time</span></div><div class="panel">${roomFilters(false)}</div>${list.length ? `<div class="room-cards">${list.map(r => `<article class="panel room-card ${selected?.id === r.id ? "selected" : ""}"><div class="identity"><span class="room-icon">${icon("mountain")}</span><div><h3>${esc(r.name)}</h3><span class="muted">${esc(r.location)} · ${r.capacity ?? "\u2014"} seats</span></div></div>${tags(r.amenities)}${button(r.id === selected?.id ? "Selected" : "View schedule", "pickRoom", "", `data-id="${r.id}" ${r.id === selected?.id ? "aria-pressed=\"true\"" : "aria-pressed=\"false\""}`)}</article>`).join("")}</div><section class="panel pad availability"><div class="heading"><div><h3>${esc(selected.name)} agenda</h3><p class="muted">${esc(dateLabel(state.date))} · 30-minute slots</p></div><div class="tag-row">${chip("available")}${chip("occupied")}${chip("closed")}${chip("past")}</div></div>${!slots.length ? empty("Room closed", "No booking times are available on this date.") : ""}<div class="agenda">${slots.map(s => `<button type="button" class="slot ${s.status}" data-action="bookSlot" data-start="${s.start}" ${s.status !== "available" ? "disabled" : ""}><b>${s.start}–${s.end}</b><span>${statusText(s.status)}</span></button>`).join("")}</div></section>` : empty("No matching rooms", "Adjust the capacity, location or amenity filters.", button("Clear filters", "clear"))}`);
+}
+function bookingFilters(admin) {
+    let f = state.filters;
+    return `<div class="filters five">${label("Status", select("status", [["", "All statuses"], ["upcoming", "Upcoming"], ["in_progress", "In progress"], ["completed", "Completed"], ["canceled", "Canceled"]], f.status || ""))}${label("Room", select("roomId", roomOptions(admin), f.roomId || ""))}${label("From date", input("from", f.from || "", "type=\"date\""))}${label("To date", input("to", f.to || "", "type=\"date\""))}${admin ? label("Employee", select("employee", [["", "All employees"], ["Ana Rivera", "Ana Rivera"], ["Mateo Quispe", "Mateo Quispe"], ["Office Administrator", "Office Administrator"]], f.employee || "")) : button("Clear filters", "clear")}</div>`;
+}
+function renderBookings(admin) {
+    const f = state.filters;
+    let list = bookings.filter(b => (admin || b.employee === actorName()) && (!f.status || b.status === f.status) && (!f.roomId || b.room === f.roomId) && (!f.employee || b.employee === f.employee) && (!f.from || b.date >= f.from) && (!f.to || b.date <= f.to)).sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start));
+    const { rows, pager } = pageRows(list, b => `<tr><td><b>${esc(b.roomName)}</b><span class="meta">${esc(dateLabel(b.date))} · ${esc(b.start)}–${esc(b.end)}</span></td>${cell(admin ? "Employee" : "Booking", admin ? esc(b.employee) : esc(b.title || "Untitled reservation"))}${cell("Status", chip(b.status))}<td>${button("Details", "bookingDetail", "", `data-id="${b.id}"`)}</td></tr>`);
+    return hero(admin ? "Booking" : "My", admin ? "overview" : "bookings", admin ? "Find reservations and manage room access." : "Your upcoming reservations and booking history.") + body(`<div class="heading"><div><h2>${admin ? "Office reservations" : "Reservation history"}</h2><p class="muted">${list.length} ${list.length === 1 ? "reservation" : "reservations"} ${admin ? "in the current view" : ""}</p></div></div><section class="panel">${bookingFilters(admin)}${list.length ? `<table class="table"><thead><tr><th>Room & time</th><th>${admin ? "Employee" : "Booking"}</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>${pager}` : empty("No reservations match", "Try changing the filters.", button("Clear filters", "clear"))}</section>`);
+}
+function renderAudit() {
+    const f = state.filters;
+    const list = audit.filter(a => (!f.area || a.area === f.area) && (!f.action || a.action === f.action) && (!f.actor || a.actor.includes(f.actor)) && (!f.target || a.target.includes(f.target)) && (!f.outcome || a.outcome === f.outcome) && (!f.q || `${a.action} ${a.target} ${a.actor}`.toLowerCase().includes(f.q.toLowerCase())) && (!f.from || a.date >= f.from) && (!f.to || a.date <= f.to));
+    const { rows, pager } = pageRows(list, a => `<tr><td><b>${esc(a.action.replaceAll("_", " "))}</b><span class="meta">${esc(a.area)} · ${esc(a.target)}</span></td>${cell("Actor", esc(a.actor))}${cell("Date", `${dateLabel(a.date)} · ${a.time}`)}${cell("Outcome", chip(a.outcome))}<td>${button("Details", "auditDetail", "", `data-id="${audit.indexOf(a)}"`)}</td></tr>`);
+    return hero("Audit", "history", "Review administrative changes and their outcomes.") + body(`<div class="heading"><h2>Administrative events</h2><span class="muted">${list.length} events</span></div><section class="panel"><div class="filters">${label("Search events", input("q", f.q || "", "type=\"search\" placeholder=\"Actor, action, target\""))}${label("Area", select("area", [["", "All areas"], ["user", "Users"], ["room", "Rooms"], ["schedule", "Schedules"], ["booking", "Bookings"]], f.area || ""))}${label("From date", input("from", f.from || "", "type=\"date\""))}${label("To date", input("to", f.to || "", "type=\"date\""))}${label("Action", select("action", [["", "All actions"], ...Array.from(new Set(audit.map(a => a.action))).map(a => [a, a.replaceAll("_", " ")])], f.action || ""))}${label("Actor ID", input("actor", f.actor || "", "placeholder=\"Any actor\""))}${label("Target ID", input("target", f.target || "", "placeholder=\"Any target\""))}${label("Outcome", select("outcome", [["", "All outcomes"], ["completed", "Completed"], ["failed", "Failed"], ["denied", "Denied"]], f.outcome || ""))}</div>${list.length ? `<table class="table"><thead><tr><th>Action & target</th><th>Actor</th><th>Date & time</th><th>Outcome</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>${pager}` : empty("No audit events", "Try another search or date range.", button("Clear filters", "clear"))}</section>`);
+}
+const renderers = { rooms: renderRooms, detail: renderDetail, schedule: renderSchedule, availability: renderAvailability, history: () => renderBookings(false), adminBookings: () => renderBookings(true), audit: renderAudit };
+function render(focus = false, keepField = null) {
+    const v = state.view, admin = state.role === "admin";
+    $("nav").innerHTML = navItems.filter(([id]) => admin || !isAdminView(id)).map(([id, name, ic], i) => `${i === 2 ? "<h2>Administration</h2>" : ""}<button type="button" data-nav="${id}" ${id === v || id === "rooms" && ["detail", "schedule"].includes(v) ? "aria-current=\"page\"" : ""}>${icon(ic)}${name}</button>`).join("");
+    $("crumb").textContent = (isAdminView(v) ? "Administration" : "Workspace") + " / " + ({ rooms: "Rooms", detail: "Room details", schedule: "Room schedules", availability: "Availability", history: "My bookings", adminBookings: "Bookings", audit: "Audit history" })[v];
+    $("account-name").textContent = admin ? "Office Administrator" : "Ana Rivera";
+    $("account-role").textContent = admin ? "Administrator" : "Employee";
+    $("main").innerHTML = isAdminView(v) && !admin ? hero("Access", "denied", "Administrator access is required.") + body(empty("Administration is restricted", "Use the employee workspace.", button("Return to availability", "availability"))) : renderers[v]();
+    if (focus)
+        $("main").focus();
+    if (keepField) {
+        const field = $("main").querySelector(`[name="${keepField.name}"]`);
+        if (field) {
+            field.focus();
+            if (typeof keepField.position === "number" && field.setSelectionRange)
+                try {
+                    field.setSelectionRange(keepField.position, keepField.position);
+                }
+                catch {
+                }
+        }
+    }
+}
+function go(view) {
+    state.view = view;
+    state.filters = {};
+    state.page = 1;
+    state.previewState = "ready";
+    render(true);
+}
+let formHandler = null, opener = null;
+function openDialog(title, content, submit, handler, { wide = false, danger = false } = {}) {
+    const d = $("dialog");
+    if (!d.open)
+        opener = document.activeElement;
+    d.classList.toggle("wide", wide);
+    $("dialog-title").textContent = title;
+    $("dialog-body").innerHTML = content;
+    $("confirm-dialog").textContent = submit || "Done";
+    $("confirm-dialog").className = danger ? "danger" : "primary";
+    $("cancel-dialog").hidden = !submit;
+    formHandler = handler || (() => true);
+    if (!d.open)
+        d.showModal();
+    $("close-dialog").focus();
+}
+function closeDialog() {
+    const d = $("dialog");
+    if (d.open)
+        d.close();
+    if (opener?.isConnected)
+        opener.focus();
+    else
+        $("main").focus();
+    opener = null;
+}
+function showError(message) {
+    const body = $("dialog-body");
+    let err = body.querySelector(".error");
+    if (!err) {
+        err = document.createElement("p");
+        err.className = "error";
+        err.setAttribute("role", "alert");
+        body.append(err);
+    }
+    err.textContent = message;
+    return false;
+}
+function finish(message) {
+    closeDialog();
+    render();
+    $("main").focus();
+    showToast(message);
+}
+function impactPreview(title, details, affected, apply, danger = false) {
+    openDialog(title, `<div class="impact"><p>${esc(details)}</p>${notice(`<strong>${affected.length} confirmed ${affected.length === 1 ? "reservation" : "reservations"} affected.</strong> Existing reservations remain in place and their times stay occupied.`)}${affected.map(b => `<div class="history-row"><strong>${esc(dateLabel(b.date))} · ${b.start}–${b.end}</strong><span class="muted">Confirmed reservation</span></div>`).join("")}<label class="check"><input type="checkbox" name="confirmed" required>I have reviewed the affected reservations.</label></div>`, "Confirm change", () => {
+        apply();
+        return false;
+    }, { danger });
+}
+function roomForm(r = null) {
+    openDialog(r ? "Edit room" : "Add room", `<div class="form-grid">${label("Room name", input("name", r?.name || "", "required maxlength=\"80\""))}${label("Capacity", input("capacity", r?.capacity ?? "", "type=\"number\" min=\"1\" max=\"1000\" " + (r ? "" : "required")))}<div class="full">${label("Location", input("location", r?.location || "", "maxlength=\"120\" " + (r ? "" : "required")))}</div><div class="full"><strong>Amenities</strong><div class="checkboxes">${Object.entries(amenities).map(([key, value]) => `<label class="check"><input type="checkbox" name="amenities" value="${key}" ${r?.amenities.includes(key) ? "checked" : ""}>${value}</label>`).join("")}</div></div></div>`, "Save room", data => {
+        const name = data.get("name").trim(), location = data.get("location").trim(), capacity = data.get("capacity") ? Number(data.get("capacity")) : null;
+        if (!name || !r && (!location || !capacity))
+            return showError("Enter room name, location and capacity.");
+        let next = { name, location: location || null, capacity, amenities: data.getAll("amenities") };
+        if (r) {
+            Object.assign(r, next);
+            log("room", "edit", r.id, "", "Room metadata updated");
+            finish("Room updated.");
+        }
+        else {
+            let created = { ...next, id: `room-preview-${rooms.length + 1}`, active: true, week: initialWeek(), closures: [] };
+            rooms.push(created);
+            state.room = created.id;
+            state.view = "detail";
+            log("room", "create", created.id, "", "Room created");
+            finish("Room added.");
+        }
+        return false;
+    });
+}
+function statusRoom() {
+    let r = selectedRoom();
+    openDialog(r.active ? "Deactivate room?" : "Activate room?", `<p>${esc(r.name)} · ${esc(r.location)}</p>${notice(r.active ? "The room stops accepting new reservations. Existing reservations remain in the owner\u2019s history." : "The room will accept reservations under its current opening hours.")} ${label("Reason", "<textarea name=\"reason\" required minlength=\"5\" maxlength=\"200\" placeholder=\"Explain the change\"></textarea>")}`, r.active ? "Review impact" : "Activate", data => {
+        const reason = data.get("reason").trim(), apply = () => {
+            r.active = !r.active;
+            log("room", r.active ? "activate" : "deactivate", r.id, reason, r.active ? "Inactive \u2192 Active" : "Active \u2192 Inactive");
+            finish(r.active ? "Room activated." : "Room deactivated.");
+        };
+        if (r.active)
+            impactPreview("Confirm deactivation", `Deactivate ${r.name}?`, activeBookings(r), apply, true);
+        else
+            apply();
+        return false;
+    }, { danger: r.active });
+}
+const times = Array.from({ length: 49 }, (_, i) => [timeLabel(i * 30), timeLabel(i * 30)]);
+function windowRow(day, a = "08:00", b = "18:00") {
+    return `<div class="window-edit">${select("start-" + day, times.slice(0, -1), a, `aria-label="${days[day]} opening"`)}<span>–</span>${select("end-" + day, times.slice(1), b, `aria-label="${days[day]} closing"`)}${button("\u00D7", "removeWindow", "", `aria-label="Remove ${days[day]} window"`)}</div>`;
+}
+function editWeek() {
+    let r = selectedRoom();
+    openDialog("Edit weekly hours", `<p class="muted">Times use Bolivia time in 30-minute increments. Add a second window for split hours.</p><div class="week-edit">${r.week.map((windows, i) => `<div class="day-edit"><strong>${days[i]}</strong><div class="edit-windows" data-day="${i}">${windows.map(([a, b]) => windowRow(i, a, b)).join("")}</div>${button("+ Window", "addWindow", "", `data-day="${i}"`)}</div>`).join("")}</div>${label("Reason", "<textarea name=\"reason\" required minlength=\"5\" maxlength=\"200\" placeholder=\"Describe the schedule update\"></textarea>")}`, "Review impact", data => {
+        let next = days.map((_, i) => data.getAll("start-" + i).map((a, j) => [a, data.getAll("end-" + i)[j]]).sort((a, b) => a[0].localeCompare(b[0])));
+        for (const windows of next) {
+            if (windows.some(([a, b], i) => a >= b || i > 0 && a < windows[i - 1][1]))
+                return showError("Opening windows must have valid ordered times and cannot overlap.");
+        }
+        next = next.map(windows => windows.reduce((merged, window) => {
+            const last = merged.at(-1);
+            if (last && last[1] === window[0])
+                last[1] = window[1];
+            else
+                merged.push([...window]);
+            return merged;
+        }, []));
+        const changed = { ...r, week: next }, affected = activeBookings(r).filter(b => effective(r, b.date, b.start, b.end) && !effective(changed, b.date, b.start, b.end));
+        impactPreview("Confirm opening hours", `Update weekly hours for ${r.name}.`, affected, () => {
+            r.week = next;
+            log("schedule", "weekly", r.id, data.get("reason"), "Weekly opening hours updated");
+            finish("Weekly hours updated.");
+        });
+        return false;
+    }, { wide: true });
+}
+function closureForm(c = null) {
+    let r = selectedRoom();
+    openDialog(c ? "Edit closure" : "Add closure", `<div class="form-grid">${label("Date", input("date", c?.date || state.date, "type=\"date\" required"))}${label("Type", select("kind", [["holiday", "Holiday"], ["maintenance", "Maintenance"], ["other", "Other closure"]], c?.kind || "maintenance"))}${label("Start", select("start", times.slice(0, -1), c?.start || "08:00"))}${label("End", select("end", times.slice(1), c?.end || "18:00"))}<div class="full"><label class="check"><input name="allDay" type="checkbox" ${c?.start === "00:00" && c?.end === "24:00" ? "checked" : ""}>All day</label></div><div class="full">${label("Reason", `<textarea name="reason" minlength="5" maxlength="200" required>${esc(c?.reason || "")}</textarea>`)}</div></div>`, "Review impact", data => {
+        let next = { id: c?.id || `closure-${Date.now()}`, date: data.get("date"), kind: data.get("kind"), start: data.get("allDay") ? "00:00" : data.get("start"), end: data.get("allDay") ? "24:00" : data.get("end"), reason: data.get("reason").trim() };
+        if (next.start >= next.end)
+            return showError("The end must be after the start.");
+        if (r.closures.some(item => item.id !== c?.id && item.date === next.date && overlap(item.start, item.end, next.start, next.end)))
+            return showError("This closure overlaps an existing closure.");
+        let updated = { ...r, closures: [...r.closures.filter(item => item.id !== c?.id), next] }, affected = activeBookings(r).filter(b => effective(r, b.date, b.start, b.end) && !effective(updated, b.date, b.start, b.end));
+        impactPreview("Confirm closure", `${r.name} · ${dateLabel(next.date)} · ${next.start}–${next.end}`, affected, () => {
+            r.closures = updated.closures;
+            log("schedule", c ? "closure_update" : "closure_create", r.id, next.reason, `${next.date} · ${next.start}–${next.end}`);
+            finish("Closure saved.");
+        });
+        return false;
+    });
+}
+function removeClosure(c) {
+    let r = selectedRoom();
+    openDialog("Remove closure?", `<p>${esc(r.name)} · ${dateLabel(c.date)} · ${c.start}–${c.end}</p>${label("Reason", "<textarea name=\"reason\" required minlength=\"5\" maxlength=\"200\"></textarea>")}`, "Review impact", data => {
+        impactPreview("Confirm removal", `Remove the closure for ${r.name}?`, [], () => {
+            r.closures = r.closures.filter(item => item.id !== c.id);
+            log("schedule", "closure_delete", r.id, data.get("reason"), "Closure removed");
+            finish("Closure removed.");
+        });
+        return false;
+    }, { danger: true });
+}
+function bookingDetail(b) {
+    const admin = state.view === "adminBookings";
+    openDialog("Booking details", `<div class="detail-head" style="margin:0"><span class="room-icon">${icon("calendar")}</span><div><h3>${esc(b.roomName)}</h3><p class="muted">${dateLabel(b.date)} · ${b.start}–${b.end}</p></div>${chip(b.status)}</div><p>${admin ? "Employee: " + esc(b.employee) : esc(b.title || "Untitled reservation")}</p>${getRoom(b.room)?.active === false ? notice("This room is inactive. Existing reservations remain in place.") : ""}${!admin ? `<h3>Booking history</h3>${b.events.map(event => `<div class="history-row">${esc(event)}</div>`).join("")}` : ""}${b.status === "upcoming" ? `<div class="actions">${!admin ? button("Reschedule", "reschedule", "primary", `data-id="${b.id}"`) : ""}${button(admin ? "Cancel on behalf" : "Cancel booking", "cancelBooking", "danger", `data-id="${b.id}"`)}</div>` : ""}`, null, () => true);
+}
+function bookingForm(b = null, start = "10:00") {
+    const current = b ? getRoom(b.room) : selectedRoom();
+    openDialog(b ? "Reschedule booking" : "Reserve a room", `${b ? notice(`Current reservation: <strong>${esc(b.roomName)} · ${dateLabel(b.date)} · ${b.start}–${b.end}</strong>`) : ""}<div class="form-grid">${label("Room", select("room", rooms.filter(r => r.active).map(r => [r.id, r.name]), current?.active ? current.id : rooms.find(r => r.active)?.id))}${label("Date", input("date", b?.date || state.date, "type=\"date\" required"))}${label("Start time", select("start", times.slice(0, -1), b?.start || start))}${label("Duration", select("duration", [["30", "30 minutes"], ["60", "60 minutes"], ["90", "90 minutes"]], b ? String(timeMinutes(b.end) - timeMinutes(b.start)) : "30"))}${!b ? `<div class="full">${label("Title (optional)", input("title", "", "maxlength=\"120\""))}</div>` : ""}</div><p class="muted">Available times are checked before confirmation. A conflicting change keeps your current reservation.</p>`, "Confirm reservation", data => {
+        let r = getRoom(data.get("room")), date = data.get("date"), s = data.get("start"), duration = Number(data.get("duration")), e = timeLabel(timeMinutes(s) + duration);
+        if (isPast(date, s))
+            return showError("Choose a start time in the future.");
+        if (!r || timeMinutes(s) + duration > 1440 || !effective(r, date, s, e))
+            return showError("The requested interval is outside the opening hours. Choose another time.");
+        if (b && b.room === r.id && b.date === date && b.start === s && b.end === e)
+            return showError("Choose a different room or time.");
+        if (slotStatus(r, date, s, e, b?.id) !== "available")
+            return showError("This room is already booked for the selected time. Your original reservation is unchanged.");
+        if (b) {
+            let before = `${b.roomName} · ${dateLabel(b.date)} · ${b.start}–${b.end}`;
+            Object.assign(b, { room: r.id, roomName: r.name, location: r.location, date, start: s, end: e, version: b.version + 1 });
+            b.events.push(`Rescheduled from ${before} to ${r.name} · ${dateLabel(date)} · ${s}–${e}`);
+            finish("Booking rescheduled. The agenda and personal inbox have been updated.");
+        }
+        else {
+            bookings.push({ id: `booking-preview-${Date.now()}`, employee: actorName(), room: r.id, roomName: r.name, location: r.location, date, start: s, end: e, title: data.get("title"), status: "upcoming", version: 1, events: [`Confirmed · ${r.name} · ${dateLabel(date)} · ${s}–${e}`] });
+            finish("Reservation confirmed. A notification was added to the inbox.");
+        }
+        return false;
+    });
+}
+function cancelBooking(b) {
+    let admin = state.view === "adminBookings";
+    openDialog(admin ? "Cancel on behalf?" : "Cancel booking?", `<p>${admin ? esc(b.employee) + " \u00B7 " : ""}<strong>${esc(b.roomName)} · ${dateLabel(b.date)} · ${b.start}–${b.end}</strong></p>${notice(admin ? "This releases the room and notifies the employee. The action is recorded in the audit history." : "The room will become available and the reservation remains in your history.")}${admin ? label("Reason", "<textarea name=\"reason\" required minlength=\"5\" maxlength=\"200\" placeholder=\"Explain the intervention\"></textarea>") : ""}`, "Confirm cancellation", data => {
+        b.status = "canceled";
+        b.version++;
+        b.events.push(admin ? "Canceled by administration" : "Canceled by employee");
+        if (admin)
+            log("booking", "cancel", b.id, data.get("reason"), `${b.roomName} · ${b.date} · ${b.start}–${b.end} · Owner ${employeeIds[b.employee]}`);
+        finish(admin ? "Booking canceled. Employee notification recorded." : "Booking canceled.");
+        return false;
+    }, { danger: true });
+}
+function auditDetail(a) {
+    openDialog("Audit event", `<div class="details"><h3>${esc(a.action.replaceAll("_", " "))}</h3><dl><dt>Area</dt><dd>${esc(a.area)}</dd><dt>Target</dt><dd>${esc(a.target)}</dd><dt>Actor</dt><dd>${esc(a.actor)}</dd><dt>Date</dt><dd>${dateLabel(a.date)} · ${a.time}</dd><dt>Outcome</dt><dd>${chip(a.outcome)}</dd><dt>Reason</dt><dd>${esc(a.reason || "\u2014")}</dd><dt>Change</dt><dd class="audit-summary">${esc(a.summary)}</dd></dl></div>`, null, () => true);
+}
+$("dialog-form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (formHandler(new FormData(event.currentTarget)) !== false)
+        closeDialog();
+});
+$("close-dialog").onclick = closeDialog;
+$("cancel-dialog").onclick = closeDialog;
+$("dialog").addEventListener("cancel", event => {
+    event.preventDefault();
+    closeDialog();
+});
+$("dismiss-toast").onclick = () => $("toast").hidden = true;
+$("theme").onchange = e => document.documentElement.style.colorScheme = e.target.value;
+$("role").onchange = e => {
+    state.role = e.target.value;
+    if (state.role === "employee" && isAdminView(state.view))
+        go("availability");
+    else
+        go(state.view);
+};
+$("main").addEventListener("input", e => {
+    if (e.target.matches("input[type=search],input[name=location],input[name=capacity],input[name=actor],input[name=target]")) {
+        state.filters[e.target.name] = e.target.value;
+        state.page = 1;
+        render(false, { name: e.target.name, position: e.target.selectionStart });
+    }
+});
+$("main").addEventListener("change", e => {
+    let target = e.target;
+    if (!target.matches("input,select") || target.matches("input[type=search],input[name=location],input[name=capacity],input[name=actor],input[name=target]"))
+        return;
+    if (target.name === "date")
+        state.date = target.value || sampleDate;
+    else if (target.name === "previewState")
+        state.previewState = target.value;
+    else if (target.name === "amenities")
+        state.filters.amenities = [...$("main").querySelectorAll("input[name=amenities]:checked")].map(c => c.value);
+    else
+        state.filters[target.name] = target.value;
+    state.page = 1;
+    render();
+});
+document.addEventListener("click", event => {
+    const nav = event.target.closest("button[data-nav]");
+    if (nav) {
+        go(nav.dataset.nav);
+        return;
+    }
+    const el = event.target.closest("button[data-action]");
+    if (!el || el.disabled)
+        return;
+    const a = el.dataset.action, id = el.dataset.id;
+    switch (a) {
+        case "rooms":
+        case "availability":
+        case "schedule":
+            go(a);
+            break;
+        case "detail":
+            if (id)
+                state.room = id;
+            go("detail");
+            break;
+        case "addRoom":
+            roomForm();
+            break;
+        case "editRoom":
+            roomForm(selectedRoom());
+            break;
+        case "statusRoom":
+            statusRoom();
+            break;
+        case "editWeek":
+            editWeek();
+            break;
+        case "addClosure":
+            closureForm();
+            break;
+        case "editClosure":
+            closureForm(selectedRoom().closures.find(c => c.id === id));
+            break;
+        case "removeClosure":
+            removeClosure(selectedRoom().closures.find(c => c.id === id));
+            break;
+        case "addWindow":
+            el.parentElement.querySelector(".edit-windows").insertAdjacentHTML("beforeend", windowRow(Number(el.dataset.day)));
+            break;
+        case "removeWindow":
+            el.closest(".window-edit").remove();
+            break;
+        case "pickRoom":
+            state.room = id;
+            render();
+            break;
+        case "bookSlot":
+            bookingForm(null, el.dataset.start);
+            break;
+        case "bookingDetail":
+            bookingDetail(bookings.find(b => b.id === id));
+            break;
+        case "reschedule":
+            bookingForm(bookings.find(b => b.id === id));
+            break;
+        case "cancelBooking":
+            cancelBooking(bookings.find(b => b.id === id));
+            break;
+        case "auditDetail":
+            auditDetail(audit[Number(id)]);
+            break;
+        case "retry":
+            state.previewState = "ready";
+            render();
+            break;
+        case "clear":
+            state.filters = {};
+            state.previewState = "ready";
+            state.page = 1;
+            render();
+            break;
+        case "prev":
+            state.page = Math.max(1, state.page - 1);
+            render();
+            break;
+        case "next":
+            state.page++;
+            render();
+            break;
+    }
+});
+document.querySelectorAll("[data-icon]").forEach(el => el.innerHTML = icon(el.dataset.icon));
+render();
+</script>
+</body>
+</html>
