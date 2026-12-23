@@ -1,6 +1,6 @@
 import { Bell, CalendarCheck, CalendarDays, Clock3, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { Link, NavLink, useLocation, useMatch } from 'react-router-dom'
 import { Dialog } from '../shared/ui/Dialog'
 import { useNotifications } from '../features/notifications/NotificationsProvider'
 import { clearReturnPath } from './returnPath'
@@ -49,7 +49,7 @@ export function WorkspaceShell({ identity, status, children }: {
 }) {
   const location = useLocation()
   const administrator = isAdministrator(identity)
-  const adminRoute = location.pathname === '/admin/users'
+  const adminRoute = !!useMatch('/admin/users')
   const roleLabel = administrator ? 'Administrator' : 'Employee'
   const destination = adminRoute
     ? administrator ? 'Users & roles' : 'Access denied'

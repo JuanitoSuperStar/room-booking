@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 import { AdminUsers } from '../features/admin/AdminUsers'
 import { RoomAvailability } from '../features/availability/RoomAvailability'
 import { Dashboard } from '../features/dashboard/Dashboard'
@@ -22,12 +22,15 @@ function HomeRedirect() {
   return <Navigate to={destination} replace />
 }
 
-function ProtectedWorkspace({ identity, status, onSessionExpired }: {
+function ProtectedWorkspace({ identity, status, checkingSession, onSessionExpired, onPermissionDenied }: {
   identity: WorkspaceIdentity
   status: ApiStatus
+  checkingSession: boolean
   onSessionExpired: () => void
+  onPermissionDenied: () => void
 }) {
   const { refresh } = useNotifications()
+  const adminVisible = !!useMatch('/admin/users')
   return (
     <WorkspaceShell identity={identity} status={status}>
       <Routes>
@@ -36,9 +39,11 @@ function ProtectedWorkspace({ identity, status, onSessionExpired }: {
         <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/notifications" element={<Notifications />} />
-        <Route path="/admin/users" element={<AdminUsers allowed={isAdministrator(identity)} />} />
+        <Route path="/admin/users" element={<></>} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
+      <AdminUsers allowed={isAdministrator(identity)} employeeId={identity.employeeId} visible={adminVisible}
+        active={adminVisible && !checkingSession} onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />
     </WorkspaceShell>
   )
 }
@@ -54,6 +59,7 @@ export function App() {
   const previousFocus = useRef<HTMLElement | null>(null)
   const identityKey = useRef<string | null>(null)
   const sessionRequest = useRef<AbortController | null>(null)
+  const sessionCheck = useRef<(() => Promise<void>) | null>(null)
 
   const onSessionExpired = useCallback(() => {
     sessionRequest.current?.abort()
@@ -117,16 +123,20 @@ export function App() {
         void checkSession()
       }
     }
+    sessionCheck.current = checkSession
     void checkSession()
     document.addEventListener('visibilitychange', onForeground)
     window.addEventListener('focus', onForeground)
     return () => {
       sessionRequest.current?.abort()
       sessionRequest.current = null
+      sessionCheck.current = null
       document.removeEventListener('visibilitychange', onForeground)
       window.removeEventListener('focus', onForeground)
     }
   }, [sessionAttempt])
+
+  const onPermissionDenied = useCallback(() => { void sessionCheck.current?.() }, [])
 
   useEffect(() => {
     if (checkingSession) return
@@ -156,7 +166,8 @@ export function App() {
             <ScheduleRefreshContext.Provider value={scheduleRevision}>
               <ToastProvider key={workspaceIdentityKey(session.identity)}>
                 <NotificationsProvider onSessionExpired={onSessionExpired}>
-                  <ProtectedWorkspace identity={session.identity} status={status} onSessionExpired={onSessionExpired} />
+                  <ProtectedWorkspace identity={session.identity} status={status} checkingSession={checkingSession}
+                    onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />
                 </NotificationsProvider>
               </ToastProvider>
             </ScheduleRefreshContext.Provider>
