@@ -70,6 +70,7 @@ function mockApi(options: ApiOptions = {}) {
       return status === 200 ? Response.json(options.identity?.() ?? employee) : new Response(null, { status })
     }
     if (url.pathname === '/api/bookings') return Response.json([])
+    if (url.pathname === '/api/admin/users') return Response.json({ items: [], page: Number(url.searchParams.get('page')), pageSize: Number(url.searchParams.get('pageSize')), total: 0 })
     if (url.pathname === '/api/rooms') {
       await options.delay
       return Response.json(options.rooms?.() ?? rooms)
@@ -226,7 +227,7 @@ test('administrators retain the employee workspace and can open their protected 
   fireEvent.click(usersLink)
   await screen.findByRole('heading', { name: 'Users & roles' })
   assert.equal(usersLink.getAttribute('aria-current'), 'page')
-  assert.ok(screen.getByText('Administrator access'))
+  await screen.findByRole('heading', { name: 'Directory' })
   assert.ok(within(screen.getByRole('button', { name: 'Administrator account' })).getByText('Office administrator'))
   fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
   const dialog = await screen.findByRole('dialog', { name: 'Your account' })
@@ -250,7 +251,7 @@ test('employee deep links remain protected after login and show access denied', 
   await screen.findByRole('heading', { name: 'Access denied' })
   assert.equal(window.location.pathname, '/admin/users')
   assert.equal(screen.queryByRole('link', { name: 'Users & roles' }), null)
-  assert.equal(screen.queryByRole('heading', { name: 'Administrator access' }), null)
+  assert.equal(screen.queryByRole('heading', { name: 'Directory' }), null)
   fireEvent.click(screen.getByRole('link', { name: 'Return to workspace' }))
   await screen.findByRole('heading', { name: 'Welcome to your workspace' })
 })
@@ -263,7 +264,7 @@ test('foreground verification hides administration while checking and clears the
   let pending: Promise<void> | undefined
   mockApi({ identity: () => identity, session: () => status, sessionDelay: () => pending })
   render(<MemoryRouter initialEntries={['/admin/users']}><App /></MemoryRouter>)
-  await screen.findByRole('heading', { name: 'Administrator access' })
+  await screen.findByRole('heading', { name: 'Directory' })
   fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
   await screen.findByRole('dialog', { name: 'Your account' })
   let release!: () => void
@@ -304,7 +305,7 @@ test('malformed or inconsistent session claims fail closed and the user can retr
   }
   identity = administrator
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-  await screen.findByRole('heading', { name: 'Administrator access' })
+  await screen.findByRole('heading', { name: 'Directory' })
 })
 
 test('shared dialog handles Escape and restores focus; toast warning is accessible and dismissible', () => {

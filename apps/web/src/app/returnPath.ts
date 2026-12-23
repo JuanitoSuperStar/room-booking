@@ -4,9 +4,10 @@ function safePath(value: string | null) {
   if (value) {
     try {
       const url = new URL(value, window.location.origin)
-      if (url.origin === window.location.origin && ['/dashboard', '/availability', '/bookings', '/notifications', '/admin/users'].includes(url.pathname)) {
+      if (url.origin === window.location.origin) {
         // The administration directory may contain personal search terms.
-        return url.pathname === '/admin/users' ? url.pathname : url.pathname + url.search
+        if (/^\/admin\/users\/*$/i.test(url.pathname)) return '/admin/users'
+        if (['/dashboard', '/availability', '/bookings', '/notifications'].includes(url.pathname)) return url.pathname + url.search
       }
     } catch {
       // An invalid stored path falls back to the dashboard.
