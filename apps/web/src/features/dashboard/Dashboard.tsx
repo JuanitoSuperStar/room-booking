@@ -11,22 +11,22 @@ import { useUpcomingBookings } from '../bookings/useUpcomingBookings'
 
 export function Dashboard({ onSessionExpired }: { onSessionExpired: () => void }) {
   const date = officeDate()
-  const { rooms, schedules, failed, loading, refresh } = useRoomSchedules(date, onSessionExpired)
+  const { rooms, schedules, failed, loading, refresh, attempt } = useRoomSchedules(date, onSessionExpired)
   const { bookings, loading: bookingsLoading, failed: bookingsFailed, refresh: refreshBookings } = useUpcomingBookings(onSessionExpired)
   const nextBooking = bookings[0]
   const notify = useToast()
-  const refreshing = useRef(false)
+  const requestedAttempt = useRef<number | null>(null)
 
   useEffect(() => {
-    if (!refreshing.current || loading) return
-    refreshing.current = false
+    if (requestedAttempt.current === null || attempt < requestedAttempt.current || loading) return
+    requestedAttempt.current = null
     notify(failed
       ? { tone: 'error', message: 'Unable to refresh room availability.' }
       : { tone: 'success', message: 'Room availability refreshed.' })
-  }, [failed, loading, notify])
+  }, [attempt, failed, loading, notify])
 
   function refreshRooms() {
-    refreshing.current = true
+    requestedAttempt.current = attempt + 1
     refresh()
   }
 
