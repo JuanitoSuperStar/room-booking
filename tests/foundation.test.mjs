@@ -202,6 +202,13 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.equal(malformedBooking.status, 401)
     assert.deepEqual(await malformedBooking.json(), booking.responses['401'].content['application/json'].example)
 
+    for (const path of ['/api/bookings/history', '/api/bookings/history/rooms', '/api/bookings/{bookingId}']) {
+      const operation = contract.paths[path].get
+      assert.deepEqual(operation.security, [{ roomBookingSession: [] }])
+      for (const status of [200, 400, 401, 503]) assert.ok(operation.responses[status].content['application/json'].schema)
+      assert.ok(operation.responses[200].content['application/json'].example)
+      assert.equal((await fetch(base + path.replace('{bookingId}', 'bad'))).status, 401)
+    }
     const listBookings = contract.paths['/api/bookings'].get
     const cancelBooking = contract.paths['/api/bookings/{bookingId}'].delete
     assert.deepEqual(Object.keys(listBookings.responses), ['200', '400', '401', '503'])

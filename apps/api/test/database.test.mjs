@@ -225,3 +225,23 @@ test('notification events are transactional, unique and removed with their booki
     client.release()
   }
 })
+
+test('private history uses exact start and end boundaries and preserves captured room labels', async t => {
+  const { roomId, employeeId, otherEmployeeId, actor } = await createBookingFixtures(t)
+  await insertBooking(pool, roomId, employeeId, '10:00', '10:30')
+  await insertBooking(pool, roomId, otherEmployeeId, '10:30', '11:00')
+  await pool.query("UPDATE rooms SET name='Renamed', active=false WHERE id=$1", [roomId])
+  const status = async time => {
+    const { rows } = await pool.query('SELECT status FROM public.booking_history_rows($1,$2)', [employeeId, '2030-01-07T' + time + '-04:00'])
+    return rows.map(row => row.status)
+  }
+  assert.deepEqual(await status('09:59:59'), ['upcoming'])
+  assert.deepEqual(await status('10:00:00'), ['in_progress'])
+  assert.deepEqual(await status('10:30:00'), ['completed'])
+  const { rows: [{ data }] } = await pool.query('SELECT public.employee_booking_history($1,NULL,NULL,NULL,NULL,1,20) AS data', [actor])
+  assert.equal(data.total, 1)
+  assert.equal(data.items[0].roomName, 'Test room')
+  assert.equal(data.items[0].roomActive, false)
+  await pool.query('UPDATE bookings SET canceled_at=now() WHERE employee_id=$1', [employeeId])
+  assert.deepEqual(await status('10:30:00'), ['canceled'])
+})

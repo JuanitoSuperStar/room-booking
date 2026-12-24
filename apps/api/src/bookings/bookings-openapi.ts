@@ -21,7 +21,7 @@ const requestProperties = {
   title: { type: 'string' },
 }
 
-function responseError(code: BookingErrorCode, description: string) {
+export function responseError(code: BookingErrorCode, description: string) {
   return {
     description,
     content: {
@@ -37,7 +37,7 @@ function responseError(code: BookingErrorCode, description: string) {
   }
 }
 
-function responseErrors(codes: BookingErrorCode[], description: string) {
+export function responseErrors(codes: BookingErrorCode[], description: string) {
   return { description, content: { 'application/json': {
     schema: { type: 'object', required: ['code', 'message'], properties: {
       code: { type: 'string', enum: codes }, message: { type: 'string' },

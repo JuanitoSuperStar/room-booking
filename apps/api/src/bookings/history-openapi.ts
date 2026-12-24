@@ -1,0 +1,54 @@
+import { applyDecorators } from '@nestjs/common'
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse, type SchemaObject } from '@nestjs/swagger'
+import { responseError, responseErrors } from './bookings-openapi'
+
+const string: SchemaObject = { type: 'string' }
+const nullable = { ...string, nullable: true }
+const number: SchemaObject = { type: 'integer' }
+const uuid: SchemaObject = { type: 'string', format: 'uuid' }
+const date: SchemaObject = { type: 'string', format: 'date' }
+const timestamp: SchemaObject = { type: 'string', format: 'date-time' }
+const statuses = ['upcoming', 'in_progress', 'completed', 'canceled']
+function dto(properties: Record<string, SchemaObject>): SchemaObject {
+  return { type: 'object', required: Object.keys(properties), properties }
+}
+const snapshot = {
+  roomId: string, roomName: string, roomLocation: nullable, date, startTime: string, endTime: string, durationMinutes: number,
+}
+const item = {
+  ...snapshot, id: uuid, roomActive: { type: 'boolean' } as SchemaObject, title: nullable,
+  status: { type: 'string', enum: statuses } as SchemaObject, version: number, canceledAt: { ...timestamp, nullable: true },
+  allowedActions: { type: 'array', items: { type: 'string', enum: ['cancel'] } } as SchemaObject,
+}
+const event = dto({ version: number, type: string, actorKind: string, occurredAt: timestamp,
+  previous: { ...dto(snapshot), nullable: true }, current: dto(snapshot) })
+const example = { roomId: 'room-andes', roomName: 'Andes', roomLocation: null, date: '2026-01-07',
+  startTime: '10:00', endTime: '11:00', durationMinutes: 60 }
+const row = { ...example, id: '1f67f1fc-77ea-414f-abad-31c0820cfddb', roomActive: true,
+  title: 'Planning', status: 'completed', version: 1, canceledAt: null, allowedActions: [] }
+const queries: Record<string, SchemaObject> = {
+  status: item.status, roomId: string, from: date, to: date, page: { ...number, minimum: 1, default: 1 },
+  pageSize: { ...number, minimum: 1, maximum: 100, default: 20 },
+}
+
+export function ApiHistory(kind: 'history' | 'rooms' | 'detail') {
+  const detail = kind === 'detail', rooms = kind === 'rooms'
+  const path = detail ? row.id : rooms ? 'history/rooms' : 'history?status=completed&page=1&pageSize=20'
+  const schema: SchemaObject = detail ? dto({ ...item, currentRoomName: string, events: { type: 'array', items: event } })
+    : rooms ? { type: 'array', items: dto({ id: string, name: string }) }
+    : dto({ items: { type: 'array', items: dto(item) }, page: number, pageSize: number, total: number })
+  const result = detail ? { ...row, currentRoomName: 'Andes North', events: [{ version: 1, type: 'BOOKING_CONFIRMED',
+    actorKind: 'employee', occurredAt: '2026-01-06T14:00:00.000Z', previous: null, current: example }] }
+    : rooms ? [{ id: 'room-andes', name: 'Andes North' }] : { items: [row], page: 1, pageSize: 20, total: 1 }
+  return applyDecorators(
+    ApiOperation({ summary: detail ? 'Read a personal booking and its events' : rooms ? 'List rooms in personal history' : 'Filter personal booking history',
+      description: "const response = await fetch('/api/bookings/" + path + "')" }),
+    ...(detail ? [ApiParam({ name: 'bookingId', schema: uuid, example: row.id })] : rooms ? [] :
+      Object.entries(queries).map(([name, schema]) => ApiQuery({ name, required: false, schema }))),
+    ApiResponse({ status: 200, description: 'Only reservations owned by the verified session.', content: { 'application/json': { schema, example: result } } }),
+    ApiResponse({ status: 400, ...responseError('INVALID_BOOKING', 'Invalid query, body or booking ID.') }),
+    ApiResponse({ status: 401, ...responseError('AUTHENTICATION_REQUIRED', 'Sign in to continue.') }),
+    ...(detail ? [ApiResponse({ status: 404, ...responseError('BOOKING_NOT_FOUND', 'Unknown or foreign booking.') })] : []),
+    ApiResponse({ status: 503, ...responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Identity or database unavailable.') }),
+  )
+}

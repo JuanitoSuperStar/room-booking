@@ -57,3 +57,19 @@ export function endTime(booking: CreateBooking) {
   const end = minutes(booking.startTime) + booking.durationMinutes
   return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`
 }
+
+export function parseHistory(query: Record<string, unknown>) {
+  const invalid = () => { throw bookingError('INVALID_BOOKING') }
+  if (Object.keys(query).some(key => !['status', 'roomId', 'from', 'to', 'page', 'pageSize'].includes(key)) ||
+      Object.values(query).some(value => typeof value !== 'string')) invalid()
+  const { status, roomId, from, to } = query as Record<string, string | undefined>
+  if (status !== undefined && !['canceled', 'upcoming', 'in_progress', 'completed'].includes(status)) invalid()
+  if (roomId !== undefined && (!/^[a-zA-Z0-9._-]{1,200}$/.test(roomId) || roomId === '.' || roomId === '..')) invalid()
+  if (from !== undefined && !calendarDate(from) || to !== undefined && !calendarDate(to) || from && to && from > to) invalid()
+  function positive(value: unknown, fallback: number, limit: number) {
+    if (value === undefined) return fallback
+    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > limit) invalid()
+    return Number(value)
+  }
+  return [status, roomId, from, to, positive(query.page, 1, Number.MAX_SAFE_INTEGER), positive(query.pageSize, 20, 100)]
+}

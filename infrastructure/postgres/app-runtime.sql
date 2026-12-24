@@ -46,3 +46,6 @@ GRANT SELECT ON management_coordination TO room_booking_app;
 GRANT UPDATE (active_operation) ON management_coordination TO room_booking_app;
 GRANT INSERT ON management_audit TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.employee_future_booking_count(uuid) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.employee_booking_history(jsonb,text,text,date,date,bigint,integer) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.employee_history_rooms(jsonb) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.employee_booking_detail(jsonb,uuid) TO room_booking_app;

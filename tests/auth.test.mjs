@@ -14,12 +14,12 @@ const accounts = [
   ['employee-two', process.env.KEYCLOAK_EMPLOYEE_TWO_PASSWORD ?? 'employee_two_dev'],
 ]
 
-async function malformedAdminRequest(client) {
+async function malformedRequest(client, url = adminAccess, body = '{') {
   return new Promise((resolve, reject) => {
-    const outgoing = httpRequest(adminAccess, {
+    const outgoing = httpRequest(url, {
       method: 'GET', headers: {
         Cookie: `${cookieName}=${client.cookie(cookieName)}`,
-        'Content-Type': 'application/json', 'Content-Length': '1',
+        'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)),
       },
     }, res => {
       let data = ''
@@ -31,7 +31,7 @@ async function malformedAdminRequest(client) {
       })
     })
     outgoing.on('error', reject)
-    outgoing.end('{')
+    outgoing.end(body)
   })
 }
 
@@ -143,7 +143,7 @@ test('AC-01 signs both employees in and out and reuses distinct local identities
   const directoryForbidden = await client.visit(`${origin}/api/admin/users`)
   assert.equal(directoryForbidden.status, 403)
   assert.equal((await directoryForbidden.json()).code, 'ADMIN_REQUIRED')
-  assert.deepEqual(await malformedAdminRequest(client), {
+  assert.deepEqual(await malformedRequest(client), {
     status: 403, cache: 'no-store', body: { code: 'ADMIN_REQUIRED', message: 'Administrator access is required.' },
   })
   const repeat = await client.visit(`${origin}/api/auth/login`, { method: 'POST', headers: { Origin: origin } })
@@ -232,7 +232,7 @@ test('administrator sign-in requires Keycloak OTP and grants the protected acces
   const invalid = await client.visit(adminAccess + '?extra=true')
   assert.equal(invalid.status, 400)
   assert.equal((await invalid.json()).code, 'INVALID_REQUEST')
-  assert.deepEqual(await malformedAdminRequest(client), {
+  assert.deepEqual(await malformedRequest(client), {
     status: 400, cache: 'no-store', body: { code: 'INVALID_REQUEST', message: 'The administration request is invalid.' },
   })
   await signOut(client)
@@ -745,6 +745,43 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
            ($5::date + time '17:30') AT TIME ZONE 'America/La_Paz', 'Canceled booking', clock_timestamp()
   `, [pastId, canceledId, roomId, firstEmployee, date])
 
+  const history = endpoint + '/history'
+  for (const url of [history, history + '/rooms', endpoint + '/' + ownLate.id]) {
+    for (const body of ['{', ' '.repeat(102401)]) {
+      for (const [client, status, code] of [[browser(), 401, 'AUTHENTICATION_REQUIRED'], [first, 400, 'INVALID_BOOKING']]) {
+        const result = await malformedRequest(client, url, body)
+        assert.equal(result.status, status)
+        assert.equal(result.cache, 'no-store')
+        assert.equal(result.body.code, code)
+      }
+    }
+  }
+  for (const [client, status] of [[browser(), 401], [first, 400]]) {
+    const response = await client.visit(endpoint + '/%ff', { method: 'HEAD' })
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+  }
+  await error(await browser().visit(history), 401, 'AUTHENTICATION_REQUIRED')
+  for (const query of ['page=0', 'pageSize=101', 'status=bad', 'page=1&page=2', 'from=2030-02-30', 'to=2020-01-01&from=2021-01-01', 'employeeId=x']) {
+    await error(await first.visit(history + '?' + query), 400, 'INVALID_BOOKING')
+  }
+  const page = await (await first.visit(history + '?roomId=' + roomId + '&pageSize=1')).json()
+  assert.equal(page.total, 3)
+  assert.equal(page.items[0].id, canceledId)
+  assert.equal(page.items[0].status, 'canceled')
+  assert.deepEqual(page.items[0].allowedActions, [])
+  const upcoming = await (await first.visit(history + '?roomId=' + roomId + '&status=upcoming&from=' + date + '&to=' + date)).json()
+  assert.deepEqual(upcoming.items.map(item => item.id), [ownLate.id])
+  assert.deepEqual(upcoming.items[0].allowedActions, ['cancel'])
+  const detail = await (await first.visit(endpoint + '/' + pastId)).json()
+  assert.equal(detail.status, 'in_progress')
+  assert.equal(detail.events[0].current.roomName, 'Management room')
+  assert.ok(!JSON.stringify(detail).includes(firstEmployee))
+  const foreign = await error(await second.visit(endpoint + '/' + ownLate.id), 404, 'BOOKING_NOT_FOUND')
+  assert.deepEqual(await error(await second.visit(endpoint + '/' + randomUUID()), 404, 'BOOKING_NOT_FOUND'), foreign)
+  const options = await (await second.visit(history + '/rooms')).json()
+  assert.ok(options.some(room => room.id === roomId))
+  assert.ok(!options.some(room => room.id === otherRoomId))
   const firstList = await list(first)
   const ownFixtures = firstList.filter(booking => [roomId, otherRoomId].includes(booking.roomId))
   assert.deepEqual(ownFixtures, [
@@ -805,6 +842,8 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
   await runtime.connect()
   try {
     await assert.rejects(runtime.query('SELECT title FROM bookings'), { code: '42501' })
+    await assert.rejects(runtime.query('SELECT * FROM booking_events'), { code: '42501' })
+    await assert.rejects(runtime.query('SELECT public.booking_history_rows($1,now())', [firstEmployee]), { code: '42501' })
     await assert.rejects(runtime.query('SELECT employee_id FROM bookings'), { code: '42501' })
     await assert.rejects(runtime.query('UPDATE bookings SET canceled_at = NULL WHERE id = $1', [ownLate.id]), { code: '42501' })
     await assert.rejects(runtime.query('DELETE FROM bookings WHERE id = $1', [ownLate.id]), { code: '42501' })
@@ -822,10 +861,11 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
            NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                        WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_revoked
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public' AND p.proname IN ('employee_upcoming_bookings', 'cancel_employee_booking')
+    WHERE n.nspname = 'public' AND p.proname IN ('employee_upcoming_bookings', 'cancel_employee_booking',
+      'employee_booking_history', 'employee_history_rooms', 'employee_booking_detail')
     ORDER BY p.proname
   `)
-  assert.equal(rows.length, 2)
+  assert.equal(rows.length, 5)
   assert.ok(rows.every(row => row.prosecdef && row.public_revoked && row.proconfig.includes('search_path=pg_catalog, pg_temp')))
   await signOut(first)
   await error(await first.visit(endpoint), 401, 'AUTHENTICATION_REQUIRED')

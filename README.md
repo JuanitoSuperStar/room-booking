@@ -172,6 +172,7 @@ With the Compose stack running and npm dependencies installed, run `node --env-f
 - [V1 validation record](docs/v1-validation.md)
 - [Authentication API](docs/api/authentication.md)
 - [Room availability API](docs/api/room-availability.md)
+- [Personal booking history](docs/api/booking-history.md)
 - [Create booking contract](docs/api/create-booking.md)
 - [My bookings and cancellation API](docs/api/manage-bookings.md)
 - [Personal notifications API and retention rules](docs/api/notifications.md)
