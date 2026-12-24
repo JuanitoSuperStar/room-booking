@@ -4,7 +4,7 @@ import { after, afterEach, test } from 'node:test'
 import { JSDOM } from 'jsdom'
 import { MemoryRouter } from 'react-router-dom'
 import type { Availability } from '../src/features/availability/availability'
-import { timeAfter, type BookingRequest } from '../src/features/bookings/booking'
+import { canReserve, timeAfter, type BookingRequest } from '../src/features/bookings/booking'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:5173' })
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
@@ -184,4 +184,15 @@ test('returning to the agenda revalidates the session and refreshes selectable s
   } finally {
     Reflect.deleteProperty(document, 'visibilityState')
   }
+})
+
+test('reservations must fit a single effective opening, including the midnight boundary', () => {
+  const day = schedule()
+  day.openWindows = [{ startTime: '08:00', endTime: '09:00' }, { startTime: '09:30', endTime: '18:00' }]
+  assert.equal(canReserve(day, '08:30', 30), true)
+  assert.equal(canReserve(day, '08:30', 60), false)
+  day.openWindows = [{ startTime: '23:30', endTime: '24:00' }]
+  day.slots = [{ startTime: '23:30', endTime: '24:00', status: 'available' }]
+  assert.equal(canReserve(day, '23:30', 30), true)
+  assert.equal(canReserve(day, '23:30', 60), false)
 })

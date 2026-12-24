@@ -719,3 +719,23 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; min-height: 100dvh;
   .workspace .room-admin-table .admin-row-action { width: 100%; }
 }
 @container (max-width: 380px) { .workspace .room-admin-filters { grid-template-columns: minmax(0, 1fr); } }
+
+.workspace .schedule-grid { container-type: inline-size; overflow-wrap: anywhere; }
+.workspace .schedule-grid .section-heading, .workspace .schedule-day { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.workspace .schedule-day { border-top: 1px solid var(--line); padding-top: 12px; font-size: 14px; }
+.workspace .schedule-day div { display: flex; flex-wrap: wrap; gap: 8px; }
+.workspace .schedule-day span { padding: 5px 10px; background: var(--active); border-radius: 7px; font-variant-numeric: tabular-nums; }
+.workspace .schedule-day span.muted { background: var(--base); }
+.workspace .schedule-filter, .workspace .schedule-window { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 10px; }
+.workspace .schedule-fields, .workspace .schedule-week fieldset { display: grid; gap: 12px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.workspace .schedule-week fieldset { border-top: 1px solid var(--line); padding: 12px 0; }
+.workspace .schedule-week legend { font-weight: 620; padding-right: 10px; }
+.workspace .schedule-week .action-link { justify-self: start; }
+.workspace .schedule-fields select, .workspace .schedule-filter input { min-width: 0; width: 100%; }
+@container (max-width: 800px) {
+  .workspace .schedule-grid .schedule-filter { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 540px) {
+  .workspace .schedule-window { grid-template-columns: minmax(0, 1fr); }
+  .workspace .schedule-day { align-items: start; flex-direction: column; }
+}

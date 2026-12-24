@@ -50,11 +50,12 @@ export function WorkspaceShell({ identity, status, children }: {
   const location = useLocation()
   const administrator = isAdministrator(identity)
   const usersRoute = !!useMatch('/admin/users')
-  const roomsRoute = !!useMatch('/admin/rooms')
+  const scheduleRoute = !!useMatch('/admin/rooms/:roomId/schedule')
+  const roomsRoute = !!useMatch('/admin/rooms') || scheduleRoute
   const adminRoute = usersRoute || roomsRoute
   const roleLabel = administrator ? 'Administrator' : 'Employee'
   const destination = adminRoute
-    ? administrator ? roomsRoute ? 'Rooms' : 'Users & roles' : 'Access denied'
+    ? administrator ? scheduleRoute ? 'Room schedules' : roomsRoute ? 'Rooms' : 'Users & roles' : 'Access denied'
     : destinations.find(item => item.path === location.pathname)?.label ?? 'Dashboard'
   const [accountOpen, setAccountOpen] = useState(false)
   const { inbox, loading, failed } = useNotifications()
@@ -77,7 +78,7 @@ export function WorkspaceShell({ identity, status, children }: {
             <>
               <p className="workspace-nav-heading">Administration</p>
               <NavLink to="/admin/users" end><UsersRound aria-hidden="true" /> <span>Users &amp; roles</span></NavLink>
-              <NavLink to="/admin/rooms" end><DoorOpen aria-hidden="true" /> <span>Rooms</span></NavLink>
+              <NavLink to="/admin/rooms"><DoorOpen aria-hidden="true" /> <span>Rooms</span></NavLink>
             </>
           )}
         </nav>

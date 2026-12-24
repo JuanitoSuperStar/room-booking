@@ -218,7 +218,7 @@ test('room modal returns keyboard focus and activation requires a reason without
   let form = await screen.findByRole('dialog')
   assert.equal(document.activeElement, within(form).getByRole('button', { name: 'Close dialog' }))
   fireEvent(form, new dom.window.Event('cancel', { cancelable: true }))
-  await waitFor(() => assert.equal(screen.queryByRole('dialog'), null))
+  await waitFor(() => assert.ok(!screen.queryByRole('dialog')))
   assert.equal(document.activeElement, opener)
   form = await modal('Activate room')
   click(form, 'Activate room')
@@ -227,4 +227,86 @@ test('room modal returns keyboard focus and activation requires a reason without
   await screen.findByText('Room activated.')
   assert.equal(api.calls.some(call => call.path.endsWith('/impact')), false)
   assert.deepEqual(api.calls.find(call => call.method === 'PUT')?.body, { version: 1, active: true, reason: 'Room renovation complete' })
+})
+
+test('schedule deep links enforce administrator access and confirm a weekend opening with a single operation key', async () => {
+  const path = '/admin/rooms/room-andes/schedule'
+  const view = (allowed: boolean) => <MemoryRouter initialEntries={[path]}><ToastProvider>
+    <AdminRooms allowed={allowed} visible active onSessionExpired={noop} onPermissionDenied={noop} />
+  </ToastProvider></MemoryRouter>
+  const calls: Call[] = []
+  let version = 1
+  let weekly = Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, windows: i < 5 ? [{ startTime: '08:00', endTime: '18:00' }] : [] }))
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), 'http://localhost:5173')
+    const body = init?.body ? JSON.parse(String(init.body)) : null
+    const key = new Headers(init?.headers).get('Idempotency-Key')
+    calls.push({ path: url.pathname, method: init?.method ?? 'GET', body, key, params: url.searchParams })
+    const identity = { roomId: 'room-andes', version }
+    if (url.pathname.endsWith('/schedule')) return Response.json({ ...identity, weekly, closures: [], timeZone: 'America/La_Paz' })
+    if (url.pathname.endsWith('/impact')) return Response.json({ ...identity, affectedCount: 1, impactToken: 'test-token',
+      expiresAt: new Date(Date.now() + 300000).toISOString(), affectedRanges: [{ date: '2030-01-07', startTime: '10:00', endTime: '11:00' }] })
+    if (url.pathname.endsWith('/weekly')) {
+      if (version === 1) { version++; weekly = body.weekly; throw new Error('Connection lost') }
+      return Response.json({ roomId: identity.roomId, version, weekly })
+    }
+    return Response.json({ ...fixtures[0], version })
+  }
+  render(view(false))
+  assert.ok(screen.getByText('Access denied'))
+  assert.equal(calls.length, 0)
+  cleanup()
+  render(view(true))
+  await screen.findByText('Weekly hours')
+  const dialog = await modal('Edit hours')
+  click(dialog, 'Add Saturday window')
+  fill(dialog, 'Reason', 'Weekend support')
+  click(dialog, 'Preview impact')
+  await within(dialog).findByText('1 affected reservations')
+  assert.ok((within(dialog).getByRole('button', { name: 'Confirm change' }) as HTMLButtonElement).disabled)
+  fireEvent.click(within(dialog).getByRole('checkbox'))
+  click(dialog, 'Confirm change')
+  await within(dialog).findByText('Retry same request')
+  click(dialog, 'Retry same request')
+  await waitFor(() => assert.ok(!screen.queryByRole('dialog')))
+  const writes = calls.filter(call => call.method === 'PUT')
+  assert.equal(writes.length, 2)
+  assert.ok(writes[0].key)
+  assert.deepEqual(writes[0], writes[1])
+  assert.equal(writes[0].body?.impactToken, 'test-token')
+  assert.deepEqual(weekly[5].windows, [{ startTime: '08:00', endTime: '18:00' }])
+})
+
+test('closure forms retain maintenance input after overlap and require a fresh preview after edits', async () => {
+  const previews: { change: { kind: string; reason: string } }[] = []
+  globalThis.fetch = async (input, init) => {
+    const path = String(input)
+    if (path.includes('/schedule?')) return Response.json({ roomId: 'room-andes', version: 1, timeZone: 'America/La_Paz',
+      weekly: Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, windows: [] })), closures: [] })
+    if (path.endsWith('/impact')) {
+      previews.push(JSON.parse(String(init?.body)))
+      if (previews.length === 1) return rejected(409, 'CLOSURE_CONFLICT')
+      return Response.json({ roomId: 'room-andes', version: 1, affectedCount: 0, affectedRanges: [],
+        impactToken: 'token', expiresAt: new Date(Date.now() + 300000).toISOString() })
+    }
+    return Response.json(fixtures[0])
+  }
+  render(<MemoryRouter initialEntries={['/admin/rooms/room-andes/schedule']}><ToastProvider>
+    <AdminRooms allowed visible active onSessionExpired={noop} onPermissionDenied={noop} />
+  </ToastProvider></MemoryRouter>)
+  await screen.findByText('Closures')
+  const dialog = await modal('Add closure')
+  fill(dialog, 'Type', 'maintenance')
+  fill(dialog, 'Reason', 'Repair display')
+  click(dialog, 'Preview impact')
+  await within(dialog).findByRole('alert')
+  assert.equal((within(dialog).getByLabelText('Reason') as HTMLTextAreaElement).value, 'Repair display')
+  fill(dialog, 'Start', '08:00')
+  click(dialog, 'Preview impact')
+  await within(dialog).findByText('0 affected reservations')
+  assert.equal(previews[1].change.kind, 'maintenance')
+  fireEvent.click(within(dialog).getByRole('checkbox'))
+  fill(dialog, 'Reason', 'Change of plan')
+  assert.equal(within(dialog).queryByRole('checkbox'), null)
+  assert.ok(within(dialog).getByText('Preview impact'))
 })

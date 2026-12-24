@@ -32,7 +32,8 @@ function ProtectedWorkspace({ identity, status, checkingSession, onSessionExpire
 }) {
   const { refresh } = useNotifications()
   const adminVisible = !!useMatch('/admin/users')
-  const roomsVisible = !!useMatch('/admin/rooms')
+  const scheduleVisible = !!useMatch('/admin/rooms/:roomId/schedule')
+  const roomsVisible = !!useMatch('/admin/rooms') || scheduleVisible
   return (
     <WorkspaceShell identity={identity} status={status}>
       <Routes>
@@ -42,6 +43,7 @@ function ProtectedWorkspace({ identity, status, checkingSession, onSessionExpire
         <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/notifications" element={<Notifications />} />
         <Route path="/admin/users" element={<></>} />
+        <Route path="/admin/rooms/:roomId/schedule" element={<></>} />
         <Route path="/admin/rooms" element={<></>} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
