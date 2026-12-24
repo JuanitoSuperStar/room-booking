@@ -63,10 +63,12 @@ function validate(editor: Editor, reason: string): ScheduleEdit {
 }
 
 function ScheduleDialog({ active, room, initial, close, saved, onAccess, reload }: {
-  reload: (signal: AbortSignal) => Promise<void>
+  reload: (signal: AbortSignal) => Promise<Schedule>
   active: boolean; room: RoomDetail; initial: Editor; close: () => void; saved: (edit: ScheduleEdit) => void; onAccess: (error: RoomAdminError) => void
 }) {
   const [editor, setEditor] = useState(initial)
+  const [baseline, setBaseline] = useState('weekly' in initial ? initial.weekly : [])
+  const [conflicts, setConflicts] = useState<Day[]>([])
   const [reason, setReason] = useState('closure' in initial ? initial.closure.reason : '')
   const [preview, setPreview] = useState<{ edit: ScheduleEdit; impact: RoomImpact; key: string }>()
   const [confirmed, setConfirmed] = useState(false)
@@ -93,14 +95,29 @@ function ScheduleDialog({ active, room, initial, close, saved, onAccess, reload 
   }, [preview, busy, uncertain])
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (pending.current || preview && !confirmed && !uncertain) return
+    if (conflicts.length || pending.current || preview && !confirmed && !uncertain) return
     const controller = new AbortController()
     pending.current = controller
     setBusy(true)
     setError('')
     try {
       if (stale) {
-        await reload(controller.signal)
+        const latest = await reload(controller.signal)
+        if ('weekly' in editor) {
+          const changed: Day[] = []
+          const weekly = latest.weekly.map((remote, index) => {
+            const draft = editor.weekly[index]
+            const original = JSON.stringify(baseline[index].windows)
+            const proposed = JSON.stringify(draft.windows)
+            const current = JSON.stringify(remote.windows)
+            if (proposed === original) return remote
+            if (current !== original && current !== proposed) changed.push(remote)
+            return draft
+          })
+          setBaseline(latest.weekly)
+          setEditor({ weekly })
+          setConflicts(changed)
+        }
         reset()
         setStale(false)
       } else if (!preview) {
@@ -149,6 +166,12 @@ function ScheduleDialog({ active, room, initial, close, saved, onAccess, reload 
           </div>}
           <label>Reason<textarea required maxLength={200} value={reason} onChange={event => setReason(event.target.value)} /></label>
         </fieldset>
+        {conflicts.length > 0 && <section className="admin-impact" role="alert">
+          <strong>These days also changed on the server. Compare the current hours below with your draft above.</strong>
+          {conflicts.map(day => <p key={day.weekday}>{days[day.weekday - 1]} · {day.windows.map(w =>
+            `${w.startTime}–${w.endTime}`).join(' · ') || 'Closed'}</p>)}
+          <button type="button" className="quiet" onClick={() => setConflicts([])}>Keep my hours for these days</button>
+        </section>}
         {impact && <section className="admin-impact" aria-live="polite">
           <strong>{impact.affectedCount} affected reservations</strong>
           <p>Confirmed reservations stay in place and remain occupied.</p>
@@ -162,7 +185,7 @@ function ScheduleDialog({ active, room, initial, close, saved, onAccess, reload 
       </div>
       <div className="dialog-actions">
         <button className="quiet" type="button" disabled={busy || uncertain} onClick={close}>Cancel</button>
-        <button className={'remove' in editor && preview ? 'destructive' : 'primary'} disabled={busy || !!preview && !confirmed && !uncertain}>
+        <button className={'remove' in editor && preview ? 'destructive' : 'primary'} disabled={busy || conflicts.length > 0 || !!preview && !confirmed && !uncertain}>
           {busy ? 'Working…' : stale ? 'Reload schedule' : uncertain ? 'Retry same request' : preview ? 'Confirm change' : 'Preview impact'}
         </button>
       </div>
@@ -213,6 +236,7 @@ export function RoomSchedule({ active, roomId, onSessionExpired, onPermissionDen
     signal.throwIfAborted()
     if (room.version !== schedule.version) throw new RoomAdminError(409, 'STALE_ROOM')
     setData({ room, schedule })
+    return schedule
   }
   function filter(event: FormEvent) {
     event.preventDefault()

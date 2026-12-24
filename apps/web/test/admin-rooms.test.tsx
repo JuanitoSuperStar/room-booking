@@ -355,3 +355,46 @@ test('a pending room update blocks navigation to schedule management', async () 
   assert.ok((link as HTMLButtonElement).disabled)
   assert.ok(!screen.queryByRole('link', { name: 'Manage schedule' }))
 })
+
+test('weekly reload retains remote changes on untouched days and requires review of conflicting days', async () => {
+  let version = 1
+  const weekly = Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, windows: [] as { startTime: string; endTime: string }[] }))
+  const remote = [{ startTime: '09:00', endTime: '12:00' }]
+  const previews: { change: { weekly: typeof weekly } }[] = []
+  globalThis.fetch = async (input, init) => {
+    const path = String(input)
+    const identity = { roomId: 'room-andes', version }
+    if (path.includes('/schedule?')) return Response.json({ ...identity, weekly, closures: [], timeZone: 'America/La_Paz' })
+    if (path.endsWith('/impact')) {
+      previews.push(JSON.parse(String(init?.body)))
+      if (version === 1) {
+        version++
+        weekly[0].windows = remote
+        weekly[5].windows = remote
+        return rejected(409, 'STALE_ROOM')
+      }
+      return Response.json({ ...identity, affectedCount: 0, affectedRanges: [], impactToken: 'token',
+        expiresAt: new Date(Date.now() + 300000).toISOString() })
+    }
+    return Response.json({ ...fixtures[0], version })
+  }
+  render(<MemoryRouter initialEntries={['/admin/rooms/room-andes/schedule']}><ToastProvider>
+    <AdminRooms allowed active visible onSessionExpired={noop} onPermissionDenied={noop} />
+  </ToastProvider></MemoryRouter>)
+  await screen.findByText('Weekly hours')
+  const dialog = await modal('Edit hours')
+  click(dialog, 'Add Saturday window')
+  fill(dialog, 'Reason', 'Weekend support')
+  click(dialog, 'Preview impact')
+  await within(dialog).findByText('Reload schedule')
+  click(dialog, 'Reload schedule')
+  await within(dialog).findByText('Saturday · 09:00–12:00')
+  assert.ok((within(dialog).getByRole('button', { name: 'Preview impact' }) as HTMLButtonElement).disabled)
+  assert.equal(previews.length, 1)
+  click(dialog, 'Keep my hours for these days')
+  click(dialog, 'Preview impact')
+  await within(dialog).findByText('0 affected reservations')
+  assert.deepEqual(previews[1].change.weekly[0].windows, remote)
+  assert.deepEqual(previews[1].change.weekly[5].windows, [{ startTime: '08:00', endTime: '18:00' }])
+  assert.ok(!(within(dialog).getByRole('checkbox') as HTMLInputElement).checked)
+})
