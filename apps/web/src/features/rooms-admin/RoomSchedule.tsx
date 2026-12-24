@@ -12,7 +12,7 @@ const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
 const times = Array.from({ length: 49 }, (_, i) => timeAfter('00:00', i * 30))
 const kinds = { holiday: 'Holiday', maintenance: 'Maintenance', other: 'Other' }
 type Editor = { weekly: Day[] } | { closure: Closure } | { remove: Closure }
-type Props = { roomId: string; onSessionExpired: () => void; onPermissionDenied: () => void }
+type Props = { active: boolean; roomId: string; onSessionExpired: () => void; onPermissionDenied: () => void }
 
 function TimeRange({ value, onChange }: { value: Hours; onChange: (window: Hours) => void }) {
   return <>
@@ -62,8 +62,9 @@ function validate(editor: Editor, reason: string): ScheduleEdit {
     : { command: 'closure_create', change: { ...fields, reason } }
 }
 
-function ScheduleDialog({ room, initial, close, saved, onAccess }: {
-  room: RoomDetail; initial: Editor; close: () => void; saved: (edit: ScheduleEdit) => void; onAccess: (error: RoomAdminError) => void
+function ScheduleDialog({ active, room, initial, close, saved, onAccess, reload }: {
+  reload: (signal: AbortSignal) => Promise<void>
+  active: boolean; room: RoomDetail; initial: Editor; close: () => void; saved: (edit: ScheduleEdit) => void; onAccess: (error: RoomAdminError) => void
 }) {
   const [editor, setEditor] = useState(initial)
   const [reason, setReason] = useState('closure' in initial ? initial.closure.reason : '')
@@ -92,13 +93,17 @@ function ScheduleDialog({ room, initial, close, saved, onAccess }: {
   }, [preview, busy, uncertain])
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (pending.current || stale || preview && !confirmed && !uncertain) return
+    if (pending.current || preview && !confirmed && !uncertain) return
     const controller = new AbortController()
     pending.current = controller
     setBusy(true)
     setError('')
     try {
-      if (!preview) {
+      if (stale) {
+        await reload(controller.signal)
+        reset()
+        setStale(false)
+      } else if (!preview) {
         const edit = validate(editor, reason.trim())
         const impact = await previewImpact(room.id, room.version, edit.command, edit.change, controller.signal)
         setPreview({ edit, impact, key: crypto.randomUUID() })
@@ -117,7 +122,7 @@ function ScheduleDialog({ room, initial, close, saved, onAccess }: {
         }
         setUncertain(false)
         reset()
-        setStale(err.code === 'STALE_ROOM' || err.code === 'CLOSURE_NOT_FOUND')
+        setStale(stale || err.code === 'STALE_ROOM' || err.code === 'CLOSURE_NOT_FOUND')
       }
       setError(err instanceof Error ? err.message : 'Unable to save the schedule.')
     } finally {
@@ -127,7 +132,7 @@ function ScheduleDialog({ room, initial, close, saved, onAccess }: {
   }
   const locked = busy || uncertain || stale
   const impact = preview?.impact
-  return <Dialog open title={title} onClose={close} closeDisabled={busy || uncertain}>
+  return <Dialog open={active} title={title} onClose={close} closeDisabled={busy || uncertain}>
     <form className="admin-form" onSubmit={submit}>
       <div className="dialog-body">
         <div className="admin-confirmation-target"><strong>{room.name}</strong><span>Version {room.version} · Bolivia time</span></div>
@@ -156,22 +161,23 @@ function ScheduleDialog({ room, initial, close, saved, onAccess }: {
         {uncertain && <code>{preview?.key}</code>}
       </div>
       <div className="dialog-actions">
-        <button className="quiet" type="button" disabled={busy || uncertain} onClick={close}>{stale ? 'Reload schedule' : 'Cancel'}</button>
-        <button className={'remove' in editor && preview ? 'destructive' : 'primary'} disabled={busy || stale || !!preview && !confirmed && !uncertain}>
-          {busy ? 'Working…' : uncertain ? 'Retry same request' : preview ? 'Confirm change' : 'Preview impact'}
+        <button className="quiet" type="button" disabled={busy || uncertain} onClick={close}>Cancel</button>
+        <button className={'remove' in editor && preview ? 'destructive' : 'primary'} disabled={busy || !!preview && !confirmed && !uncertain}>
+          {busy ? 'Working…' : stale ? 'Reload schedule' : uncertain ? 'Retry same request' : preview ? 'Confirm change' : 'Preview impact'}
         </button>
       </div>
     </form>
   </Dialog>
 }
 
-export function RoomSchedule({ roomId, onSessionExpired, onPermissionDenied }: Props) {
+export function RoomSchedule({ active, roomId, onSessionExpired, onPermissionDenied }: Props) {
   const notify = useToast()
   const [range, setRange] = useState(() => ({ from: officeDate(), to: moveDate(officeDate(), 30) }))
   const [dates, setDates] = useState(range)
   const [data, setData] = useState<{ room: RoomDetail; schedule: Schedule }>()
   const [editor, setEditor] = useState<Editor>()
   const [error, setError] = useState('')
+  const [forbidden, setForbidden] = useState(false)
   const [revision, setRevision] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
   function refresh() {
@@ -181,26 +187,33 @@ export function RoomSchedule({ roomId, onSessionExpired, onPermissionDenied }: P
   }
   function access(err: RoomAdminError) {
     if (err.status === 401) onSessionExpired()
-    if (err.code === 'ADMIN_REQUIRED') onPermissionDenied()
+    if (err.code === 'ADMIN_REQUIRED') {
+      setData(undefined)
+      setEditor(undefined)
+      setForbidden(true)
+      onPermissionDenied()
+    }
   }
   useEffect(() => {
+    if (!active || forbidden || editor) return
     const controller = new AbortController()
     if (!/^[a-zA-Z0-9._-]{1,200}$/.test(roomId) || roomId === '.' || roomId === '..') {
       setError('Room not found.')
       return
     }
-    Promise.all([getRoom(roomId, controller.signal), getSchedule(roomId, range.from, range.to, controller.signal)])
-      .then(([room, schedule]) => {
-        if (controller.signal.aborted) return
-        if (room.version !== schedule.version) throw new RoomAdminError(409, 'STALE_ROOM')
-        setData({ room, schedule })
-      }).catch(err => {
+    reload(controller.signal).catch(err => {
         if (controller.signal.aborted) return
         if (err instanceof RoomAdminError) access(err)
         setError(err.message)
       })
     return () => controller.abort()
-  }, [roomId, range, revision, onSessionExpired, onPermissionDenied])
+  }, [active, forbidden, editor, roomId, range, revision, onSessionExpired, onPermissionDenied])
+  async function reload(signal: AbortSignal) {
+    const [room, schedule] = await Promise.all([getRoom(roomId, signal), getSchedule(roomId, range.from, range.to, signal)])
+    signal.throwIfAborted()
+    if (room.version !== schedule.version) throw new RoomAdminError(409, 'STALE_ROOM')
+    setData({ room, schedule })
+  }
   function filter(event: FormEvent) {
     event.preventDefault()
     if (!isCalendarDate(dates.from) || !isCalendarDate(dates.to) || dates.from > dates.to ||
@@ -226,7 +239,11 @@ export function RoomSchedule({ roomId, onSessionExpired, onPermissionDenied }: P
     close()
     notify({ tone: 'success', message: 'Schedule updated. Confirmed reservations remain in place.' })
   }
-  return <main>
+  if (forbidden) return active ? <main><section className="admin-access-panel">
+    <h2 role="alert">Administration is restricted</h2>
+    <button className="quiet" onClick={() => { setForbidden(false); refresh() }}>Check access</button>
+  </section></main> : null
+  return <main hidden={!active} inert={!active}>
     <section className="hero admin-hero">
       <div className="hero-content">
         <h1 ref={heading} tabIndex={-1}>{data?.room.name ?? 'Room'} <em>schedule</em></h1>
@@ -264,7 +281,7 @@ export function RoomSchedule({ roomId, onSessionExpired, onPermissionDenied }: P
             </div>
           </article>)}
         </section>
-        {editor && <ScheduleDialog initial={editor} room={data.room} close={close} saved={saved} onAccess={access} />}
+        {editor && <ScheduleDialog reload={reload} active={active} initial={editor} room={data.room} close={close} saved={saved} onAccess={access} />}
       </div>}
     </div>
   </main>

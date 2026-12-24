@@ -87,6 +87,9 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     UNION ALL
     SELECT * FROM public.proposed_week(p_change) WHERE p_change->>'action'='weekly'
   ), closed AS (
+    -- Midnight after the last supported date would require a five-digit year.
+    SELECT int4range(1410,1440) AS span WHERE p_date=DATE '9999-12-31'
+    UNION ALL
     SELECT int4range(start_minute,end_minute) AS span FROM public.room_closures
     WHERE room_id=p_room AND date=p_date AND id::text IS DISTINCT FROM p_change->>'closureId'
     UNION ALL
@@ -330,6 +333,7 @@ BEGIN
   v_actor := public.room_domain_actor(p_actor,false);
   IF p_date IS NULL OR p_start IS NULL OR p_duration NOT IN (30,60,90) OR p_duration IS NULL OR
      public.room_minute(p_start)+p_duration > 1440 OR
+     (p_date=DATE '9999-12-31' AND public.room_minute(p_start)+p_duration=1440) OR
      extract(minute FROM p_start) NOT IN (0,30) OR extract(second FROM p_start) <> 0 THEN
     RAISE EXCEPTION 'INVALID_BOOKING' USING ERRCODE = 'P0001';
   END IF;

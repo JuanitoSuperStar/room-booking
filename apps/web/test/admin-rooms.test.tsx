@@ -231,8 +231,8 @@ test('room modal returns keyboard focus and activation requires a reason without
 
 test('schedule deep links enforce administrator access and confirm a weekend opening with a single operation key', async () => {
   const path = '/admin/rooms/room-andes/schedule'
-  const view = (allowed: boolean) => <MemoryRouter initialEntries={[path]}><ToastProvider>
-    <AdminRooms allowed={allowed} visible active onSessionExpired={noop} onPermissionDenied={noop} />
+  const view = (allowed: boolean, active = true) => <MemoryRouter initialEntries={[path]}><ToastProvider>
+    <AdminRooms allowed={allowed} visible active={active} onSessionExpired={noop} onPermissionDenied={noop} />
   </ToastProvider></MemoryRouter>
   const calls: Call[] = []
   let version = 1
@@ -256,7 +256,7 @@ test('schedule deep links enforce administrator access and confirm a weekend ope
   assert.ok(screen.getByText('Access denied'))
   assert.equal(calls.length, 0)
   cleanup()
-  render(view(true))
+  const app = render(view(true))
   await screen.findByText('Weekly hours')
   const dialog = await modal('Edit hours')
   click(dialog, 'Add Saturday window')
@@ -266,7 +266,13 @@ test('schedule deep links enforce administrator access and confirm a weekend ope
   assert.ok((within(dialog).getByRole('button', { name: 'Confirm change' }) as HTMLButtonElement).disabled)
   fireEvent.click(within(dialog).getByRole('checkbox'))
   click(dialog, 'Confirm change')
+  app.rerender(view(true, false))
+  assert.ok(!screen.queryByRole('dialog'))
+  app.rerender(view(true))
   await within(dialog).findByText('Retry same request')
+  app.rerender(view(true, false))
+  app.rerender(view(true))
+  assert.equal((within(dialog).getByLabelText('Reason') as HTMLTextAreaElement).value, 'Weekend support')
   click(dialog, 'Retry same request')
   await waitFor(() => assert.ok(!screen.queryByRole('dialog')))
   const writes = calls.filter(call => call.method === 'PUT')
@@ -278,18 +284,20 @@ test('schedule deep links enforce administrator access and confirm a weekend ope
 })
 
 test('closure forms retain maintenance input after overlap and require a fresh preview after edits', async () => {
+  let version = 1
   const previews: { change: { kind: string; reason: string } }[] = []
   globalThis.fetch = async (input, init) => {
     const path = String(input)
-    if (path.includes('/schedule?')) return Response.json({ roomId: 'room-andes', version: 1, timeZone: 'America/La_Paz',
+    if (path.includes('/schedule?')) return Response.json({ roomId: 'room-andes', version, timeZone: 'America/La_Paz',
       weekly: Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, windows: [] })), closures: [] })
     if (path.endsWith('/impact')) {
       previews.push(JSON.parse(String(init?.body)))
       if (previews.length === 1) return rejected(409, 'CLOSURE_CONFLICT')
-      return Response.json({ roomId: 'room-andes', version: 1, affectedCount: 0, affectedRanges: [],
+      if (previews.length === 2) { version++; return rejected(409, 'STALE_ROOM') }
+      return Response.json({ roomId: 'room-andes', version, affectedCount: 0, affectedRanges: [],
         impactToken: 'token', expiresAt: new Date(Date.now() + 300000).toISOString() })
     }
-    return Response.json(fixtures[0])
+    return Response.json({ ...fixtures[0], version })
   }
   render(<MemoryRouter initialEntries={['/admin/rooms/room-andes/schedule']}><ToastProvider>
     <AdminRooms allowed visible active onSessionExpired={noop} onPermissionDenied={noop} />
@@ -303,10 +311,47 @@ test('closure forms retain maintenance input after overlap and require a fresh p
   assert.equal((within(dialog).getByLabelText('Reason') as HTMLTextAreaElement).value, 'Repair display')
   fill(dialog, 'Start', '08:00')
   click(dialog, 'Preview impact')
+  await within(dialog).findByText('Reload schedule')
+  click(dialog, 'Reload schedule')
+  await within(dialog).findByText('Version 2 · Bolivia time')
+  assert.equal((within(dialog).getByLabelText('Start') as HTMLSelectElement).value, '08:00')
+  assert.equal((within(dialog).getByLabelText('Reason') as HTMLTextAreaElement).value, 'Repair display')
+  click(dialog, 'Preview impact')
   await within(dialog).findByText('0 affected reservations')
   assert.equal(previews[1].change.kind, 'maintenance')
   fireEvent.click(within(dialog).getByRole('checkbox'))
   fill(dialog, 'Reason', 'Change of plan')
   assert.equal(within(dialog).queryByRole('checkbox'), null)
   assert.ok(within(dialog).getByText('Preview impact'))
+})
+
+test('schedule permission denial pauses reads until a manual retry', async () => {
+  let reads = 0, denials = 0
+  globalThis.fetch = async () => { reads++; return rejected(403, 'ADMIN_REQUIRED') }
+  const view = (active: boolean) => <MemoryRouter initialEntries={['/admin/rooms/room-andes/schedule']}><ToastProvider>
+    <AdminRooms allowed visible active={active} onSessionExpired={noop} onPermissionDenied={() => { denials++ }} />
+  </ToastProvider></MemoryRouter>
+  const app = render(view(true))
+  await screen.findByRole('alert')
+  app.rerender(view(false))
+  app.rerender(view(true))
+  assert.equal(reads, 2)
+  assert.equal(denials, 1)
+  fireEvent.click(screen.getByRole('button', { name: 'Check access' }))
+  await waitFor(() => assert.equal(denials, 2))
+  assert.equal(reads, 4)
+})
+
+test('a pending room update blocks navigation to schedule management', async () => {
+  const api = mockRooms()
+  await openDirectory()
+  await details('Andes')
+  const form = await modal('Edit room')
+  fill(form, 'Room name', 'Andes East')
+  api.intercept((_call, apply) => { apply(); throw new Error('Lost response') })
+  click(form, 'Save changes')
+  await screen.findByText('Change outcome unconfirmed')
+  const link = await screen.findByRole('button', { name: 'Manage schedule' })
+  assert.ok((link as HTMLButtonElement).disabled)
+  assert.ok(!screen.queryByRole('link', { name: 'Manage schedule' }))
 })

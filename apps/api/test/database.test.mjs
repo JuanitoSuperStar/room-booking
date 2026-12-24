@@ -244,6 +244,19 @@ test('new rooms receive defaults once and closure exclusions are scoped to a roo
   assert.equal((await pool.query('SELECT * FROM room_weekly_windows WHERE room_id=$1', [roomId])).rowCount, 0)
 })
 
+test('the last supported date excludes bookings ending in year 10000', async t => {
+  const { actor, roomId } = await createBookingFixtures(t)
+  await pool.query('UPDATE room_weekly_windows SET end_minute=1440 WHERE room_id=$1 AND weekday=5', [roomId])
+  const date = '9999-12-31'
+  const { rows: [{ agenda }] } = await pool.query('SELECT public.room_availability($1,$2,$3) AS agenda', [actor, roomId, date])
+  assert.equal(agenda.openWindows[0].endTime, '23:30')
+  assert.equal(agenda.slots.at(-1).status, 'closed')
+  assert.equal(agenda.slots.at(-2).status, 'available')
+  const book = start => pool.query('SELECT public.create_employee_booking($1,$2,$3,$4,30,NULL)', [actor, roomId, date, start])
+  await assert.rejects(book('23:30'), { message: 'INVALID_BOOKING' })
+  await book('23:00')
+})
+
 test('an expired schedule preview cannot commit and competing edits share the room version', async t => {
   const { actor, roomId } = await createBookingFixtures(t)
   actor.role = 'administrator'
