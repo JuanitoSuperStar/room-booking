@@ -1,81 +1,57 @@
-import { Injectable, type OnApplicationShutdown } from '@nestjs/common'
+import { HttpException, Injectable, type OnApplicationShutdown } from '@nestjs/common'
 import { Pool } from 'pg'
 import { withActorTransaction, type SessionActor } from '../auth/session-state'
 import { OFFICE_TIME_ZONE } from '../rooms/availability'
 import { type Booking, type CreateBooking, type UpcomingBooking, endTime } from './booking'
-import { bookingError } from './booking-errors'
-
-type InsertResult = { roomExists: boolean; future: boolean; id: string | null }
+import { bookingError, type BookingErrorCode } from './booking-errors'
 
 function databaseError(error: unknown, code: string, constraint?: string) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code &&
     (constraint === undefined || ('constraint' in error && error.constraint === constraint))
 }
 
+function domainFailure(error: unknown): BookingErrorCode | undefined {
+  if (databaseError(error, 'P0001') && error instanceof Error) {
+    switch (error.message) {
+      case 'INVALID_BOOKING': case 'ROOM_NOT_FOUND': case 'ROOM_INACTIVE': case 'AUTHENTICATION_REQUIRED':
+        return error.message
+    }
+  }
+  if (databaseError(error, '23P01', 'bookings_no_room_overlap')) return 'BOOKING_CONFLICT'
+  if (databaseError(error, '23503', 'bookings_room_id_rooms_id_fk')) return 'ROOM_NOT_FOUND'
+  if (databaseError(error, '23503', 'bookings_employee_id_employees_id_fk')) return 'AUTHENTICATION_REQUIRED'
+}
+
 @Injectable()
 export class BookingsRepository implements OnApplicationShutdown {
-  private readonly pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    connectionTimeoutMillis: 5000,
-  })
+  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 })
 
-  async create(actor: SessionActor, booking: CreateBooking): Promise<Booking> {
-    try {
-      return await this.insert(actor, booking)
-    } catch (error) {
-      // A concurrent exclusion check can deadlock. PostgreSQL rolls the victim
-      // back, so retry the full transaction once to resolve the overlap.
-      if (!databaseError(error, '40P01')) throw error
-      return this.insert(actor, booking)
+  private async transaction<T>(run: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try { return await run() }
+      catch (error) {
+        const code = domainFailure(error)
+        if (code) throw bookingError(code)
+        if (error instanceof HttpException) throw error
+        // Retry only a transaction the database has explicitly rolled back.
+        if (attempt >= 1 || !['40P01', '40001', '55P03'].some(code => databaseError(error, code))) {
+          throw bookingError('TEMPORARILY_UNAVAILABLE')
+        }
+      }
     }
   }
 
-  private async insert(actor: SessionActor, booking: CreateBooking): Promise<Booking> {
-    try {
-      return await withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
-        const { rows: [result] } = await client.query<InsertResult>(`
-          WITH candidate AS (
-            SELECT ($3::date + $4::time) AT TIME ZONE $6::text AS start_at
-          ), eligibility AS MATERIALIZED (
-            SELECT start_at, start_at > clock_timestamp() AS future,
-                   EXISTS (SELECT 1 FROM rooms WHERE id = $1) AS "roomExists"
-            FROM candidate
-          ), inserted AS (
-            INSERT INTO bookings (room_id, employee_id, starts_at, ends_at, title)
-            SELECT $1, $2::uuid, start_at, start_at + $5::integer * interval '1 minute', $7
-            FROM eligibility
-            WHERE future AND "roomExists"
-            RETURNING id
-          )
-          SELECT eligibility."roomExists", eligibility.future, inserted.id
-          FROM eligibility LEFT JOIN inserted ON true
-        `, [
-          booking.roomId, actor.employeeId, booking.date, booking.startTime,
-          booking.durationMinutes, OFFICE_TIME_ZONE, booking.title,
-        ])
-
-        if (!result.future) throw bookingError('INVALID_BOOKING')
-        if (!result.roomExists) throw bookingError('ROOM_NOT_FOUND')
-        if (!result.id) throw new Error('Booking insert returned no ID.')
-
-        // The exclusion constraint may have waited for another transaction.
-        const { rows: [{ future }] } = await client.query<{ future: boolean }>(`
-          SELECT (($1::date + $2::time) AT TIME ZONE $3::text) > clock_timestamp() AS future
-        `, [booking.date, booking.startTime, OFFICE_TIME_ZONE])
-        if (!future) throw bookingError('INVALID_BOOKING')
-
-        return { id: result.id, ...booking, endTime: endTime(booking) }
-      })
-    } catch (error) {
-      if (databaseError(error, '23P01', 'bookings_no_room_overlap')) throw bookingError('BOOKING_CONFLICT')
-      if (databaseError(error, '23503', 'bookings_room_id_rooms_id_fk')) throw bookingError('ROOM_NOT_FOUND')
-      if (databaseError(error, '23503', 'bookings_employee_id_employees_id_fk')) throw bookingError('AUTHENTICATION_REQUIRED')
-      throw error
-    }
+  async create(actor: SessionActor, booking: CreateBooking): Promise<Booking> {
+    return this.transaction(() => withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
+      const { rows: [{ id }] } = await client.query<{ id: string }>(`
+        SELECT public.create_employee_booking($1::jsonb,$2,$3::date,$4::time,$5::int,$6) AS id
+      `, [JSON.stringify(actor), booking.roomId, booking.date, booking.startTime, booking.durationMinutes, booking.title])
+      return { id, ...booking, endTime: endTime(booking) }
+    }, true))
   }
 
   async listUpcoming(actor: SessionActor): Promise<UpcomingBooking[]> {
-    return withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
+    return this.transaction(() => withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
       const { rows } = await client.query<UpcomingBooking>(`
         SELECT id, room_id AS "roomId", room_name AS "roomName",
                to_char(starts_at AT TIME ZONE $2::text, 'YYYY-MM-DD') AS date,
@@ -87,22 +63,20 @@ export class BookingsRepository implements OnApplicationShutdown {
         ORDER BY starts_at, id
       `, [actor.employeeId, OFFICE_TIME_ZONE])
       return rows
-    })
+    }, true))
   }
 
   async cancel(actor: SessionActor, bookingId: string): Promise<void> {
-    return withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
+    return this.transaction(() => withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
       const { rows: [{ outcome }] } = await client.query<{ outcome: string }>(
-        'SELECT public.cancel_employee_booking($1::uuid, $2::uuid) AS outcome',
-        [actor.employeeId, bookingId],
+        'SELECT public.cancel_employee_booking($1::jsonb,$2::uuid) AS outcome',
+        [JSON.stringify(actor), bookingId],
       )
       if (outcome === 'not_found') throw bookingError('BOOKING_NOT_FOUND')
       if (outcome === 'started') throw bookingError('BOOKING_STARTED')
       if (outcome !== 'canceled') throw new Error('Unexpected cancellation outcome.')
-    })
+    }, true))
   }
 
-  async onApplicationShutdown() {
-    await this.pool.end()
-  }
+  async onApplicationShutdown() { await this.pool.end() }
 }

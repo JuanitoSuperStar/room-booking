@@ -17,7 +17,7 @@ export class BookingGuard implements CanActivate {
     const error = await protectedAccessError(this.access, req, http.getResponse<Response>(), this.origin)
     if (error) throw bookingError(error)
     if (req.method === 'POST') {
-      if (!req.is('application/json')) throw bookingError('INVALID_BOOKING')
+      if (!req.is('application/json') || req.roomBookingInvalidAdminInput || Object.keys(req.query).length) throw bookingError('INVALID_BOOKING')
     } else if (Object.keys(req.query).length || Number(req.get('Content-Length') ?? 0) > 0 || req.get('Transfer-Encoding')) {
       throw bookingError('INVALID_BOOKING')
     }

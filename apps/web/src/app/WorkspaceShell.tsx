@@ -1,4 +1,4 @@
-import { Bell, CalendarCheck, CalendarDays, Clock3, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
+import { Bell, CalendarCheck, CalendarDays, Clock3, DoorOpen, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useMatch } from 'react-router-dom'
 import { Dialog } from '../shared/ui/Dialog'
@@ -49,10 +49,12 @@ export function WorkspaceShell({ identity, status, children }: {
 }) {
   const location = useLocation()
   const administrator = isAdministrator(identity)
-  const adminRoute = !!useMatch('/admin/users')
+  const usersRoute = !!useMatch('/admin/users')
+  const roomsRoute = !!useMatch('/admin/rooms')
+  const adminRoute = usersRoute || roomsRoute
   const roleLabel = administrator ? 'Administrator' : 'Employee'
   const destination = adminRoute
-    ? administrator ? 'Users & roles' : 'Access denied'
+    ? administrator ? roomsRoute ? 'Rooms' : 'Users & roles' : 'Access denied'
     : destinations.find(item => item.path === location.pathname)?.label ?? 'Dashboard'
   const [accountOpen, setAccountOpen] = useState(false)
   const { inbox, loading, failed } = useNotifications()
@@ -75,6 +77,7 @@ export function WorkspaceShell({ identity, status, children }: {
             <>
               <p className="workspace-nav-heading">Administration</p>
               <NavLink to="/admin/users" end><UsersRound aria-hidden="true" /> <span>Users &amp; roles</span></NavLink>
+              <NavLink to="/admin/rooms" end><DoorOpen aria-hidden="true" /> <span>Rooms</span></NavLink>
             </>
           )}
         </nav>

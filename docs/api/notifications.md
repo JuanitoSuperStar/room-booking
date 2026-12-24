@@ -8,7 +8,7 @@ Each notification is persisted in PostgreSQL in the same transaction that insert
 
 History begins when the notification migration is applied. Existing bookings are preserved without retroactive confirmation events. A subsequent cancellation of an older booking generates a cancellation notification. V1 has no automatic expiry. Hard deletion of a booking cascades to its notifications. An employee's existing booking references continue to restrict employee deletion.
 
-The notification record stores the booking reference, event type, creation timestamp and optional first-read timestamp. The API derives ownership from the booking and details from its room and interval. Booking titles and employee IDs stay private. The application runtime can execute owner-scoped listing and read functions, while direct notification table access is denied.
+The notification record stores the booking reference, event type, creation timestamp and optional first-read timestamp. The API derives ownership from the booking and reads the room name and interval from the immutable event linked to the notification. Room edits preserve earlier inbox entries and first-read times. Booking titles and employee IDs stay private. The application runtime can execute owner-scoped listing and read functions, while direct notification table access is denied.
 
 ## List the inbox
 

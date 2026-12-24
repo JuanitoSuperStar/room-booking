@@ -7,6 +7,7 @@ function safePath(value: string | null) {
       if (url.origin === window.location.origin) {
         // The administration directory may contain personal search terms.
         if (/^\/admin\/users\/*$/i.test(url.pathname)) return '/admin/users'
+        if (/^\/admin\/rooms\/*$/i.test(url.pathname)) return '/admin/rooms'
         if (['/dashboard', '/availability', '/bookings', '/notifications'].includes(url.pathname)) return url.pathname + url.search
       }
     } catch {

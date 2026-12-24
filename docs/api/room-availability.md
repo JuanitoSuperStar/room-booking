@@ -13,20 +13,27 @@ const response = await fetch('/api/rooms')
 console.log(response.status, await response.json())
 ```
 
-HTTP 200 — rooms ordered by name. The default installation includes:
+The catalog returns active rooms ordered by case-insensitive name and stable ID. The unfiltered request returns an array. Optional filters combine with AND. Use a literal case-insensitive substring for `q` (name or location, up to 100 characters) and `location` (up to 120). The integer `minCapacity` (1–1000) excludes rooms with unknown capacity. Repeat `amenity` to require every selected feature. Values are `display`, `whiteboard`, `video_conferencing`, `wifi` and `accessible`. Repeated scalar parameters, duplicate amenities and unsupported keys return 400.
+
+```js
+const response = await fetch('/api/rooms?q=and&minCapacity=6&amenity=display&amenity=wifi')
+console.log(response.status, await response.json())
+```
+
+HTTP 200 — the default installation has unknown location and capacity until configured:
 
 ```json
 [
-  { "id": "room-andes", "name": "Andes" },
-  { "id": "room-sajama", "name": "Sajama" },
-  { "id": "room-tunari", "name": "Tunari" }
+  { "id": "room-andes", "name": "Andes", "location": null, "capacity": null, "amenities": [] },
+  { "id": "room-sajama", "name": "Sajama", "location": null, "capacity": null, "amenities": [] },
+  { "id": "room-tunari", "name": "Tunari", "location": null, "capacity": null, "amenities": [] }
 ]
 ```
 
 HTTP 401 — missing, expired or revoked session.
 
 ```json
-{ "statusCode": 401, "message": "Unauthorized" }
+{ "code": "AUTHENTICATION_REQUIRED", "message": "Sign in to continue." }
 ```
 
 ## Read availability for one day
@@ -80,25 +87,27 @@ HTTP 200 — a closed weekend:
 HTTP 400 — missing, malformed or impossible calendar date.
 
 ```json
-{ "statusCode": 400, "message": "Date must be a valid YYYY-MM-DD calendar date.", "error": "Bad Request" }
+{ "code": "INVALID_ROOM_QUERY", "message": "Room filters or date are invalid." }
 ```
 
 HTTP 401 — missing, expired or revoked session.
 
 ```json
-{ "statusCode": 401, "message": "Unauthorized" }
+{ "code": "AUTHENTICATION_REQUIRED", "message": "Sign in to continue." }
 ```
 
-HTTP 404 — unknown room.
+HTTP 404 — unknown or inactive room.
 
 ```json
-{ "statusCode": 404, "message": "Room not found.", "error": "Not Found" }
+{ "code": "ROOM_NOT_FOUND", "message": "Room not found." }
 ```
 
 Both room endpoints return HTTP 503 when identity verification is unavailable.
 
 ```json
-{ "statusCode": 503, "message": "Identity verification is unavailable.", "error": "Service Unavailable" }
+{ "code": "IDENTITY_UNAVAILABLE", "message": "Identity verification is unavailable." }
 ```
 
-The session is checked before the date and room. The frontend requests the selected day for each room, shows the next available start in the room selector, and displays the daily agenda of the selected room. Booking creation is tracked separately in the [create booking contract](create-booking.md).
+A temporary database outage returns 503 with `TEMPORARILY_UNAVAILABLE`. The session is checked before the date and room. The frontend requests the selected day for each room, shows the next available start in the room selector, and displays the daily agenda of the selected room. Booking creation is tracked separately in the [create booking contract](create-booking.md).
+
+See [room administration](room-management.md) for configuration, status changes and the effect on existing reservations.

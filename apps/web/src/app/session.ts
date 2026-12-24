@@ -1,8 +1,9 @@
 type EmployeeRole = 'employee'
 type AdministratorRole = 'administrator'
+const adminPermissions = ['users:read', 'users:manage', 'rooms:read', 'rooms:manage'] as const
 export type WorkspaceIdentity =
   | { employeeId: string; displayName: string; roles: [EmployeeRole]; permissions: [] }
-  | { employeeId: string; displayName: string; roles: [EmployeeRole, AdministratorRole]; permissions: ['users:read', 'users:manage'] }
+  | { employeeId: string; displayName: string; roles: [EmployeeRole, AdministratorRole]; permissions: [...typeof adminPermissions] }
 
 export function isAdministrator(identity: WorkspaceIdentity) {
   return identity.roles.length === 2
@@ -19,8 +20,8 @@ export function readWorkspaceIdentity(value: unknown): WorkspaceIdentity {
     return { employeeId, displayName, roles: ['employee'], permissions: [] }
   }
   if (roles.length === 2 && roles.includes('employee') && roles.includes('administrator') &&
-      permissions.length === 2 && permissions.includes('users:read') && permissions.includes('users:manage')) {
-    return { employeeId, displayName, roles: ['employee', 'administrator'], permissions: ['users:read', 'users:manage'] }
+      permissions.length === adminPermissions.length && adminPermissions.every(permission => permissions.includes(permission))) {
+    return { employeeId, displayName, roles: ['employee', 'administrator'], permissions: [...adminPermissions] }
   }
   throw new Error('Invalid session access')
 }

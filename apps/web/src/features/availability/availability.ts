@@ -1,4 +1,18 @@
-export type Room = { id: string; name: string }
+export const roomAmenities = {
+  display: 'Display',
+  whiteboard: 'Whiteboard',
+  video_conferencing: 'Video conferencing',
+  wifi: 'Wi-Fi',
+  accessible: 'Accessible',
+}
+export type RoomAmenity = keyof typeof roomAmenities
+export type Room = {
+  id: string
+  name: string
+  location?: string | null
+  capacity?: number | null
+  amenities?: RoomAmenity[]
+}
 export type Slot = { startTime: string; endTime: string; status: 'available' | 'occupied' | 'past' }
 export type Availability = {
   roomId: string
@@ -9,10 +23,12 @@ export type Availability = {
 }
 
 export class SessionExpired extends Error {}
+export class ResourceNotFound extends Error {}
 
 export async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal, cache: 'no-store' })
   if (response.status === 401) throw new SessionExpired()
+  if (response.status === 404) throw new ResourceNotFound()
   if (!response.ok) throw new Error('The request failed.')
   return response.json()
 }

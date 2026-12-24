@@ -54,6 +54,7 @@ Errors listed below return a machine-readable `code` and a human-readable `messa
 | `401 Unauthorized` | `AUTHENTICATION_REQUIRED` | There is no valid signed-in employee. |
 | `403 Forbidden` | `INVALID_ORIGIN` | The state-changing request does not come from the configured application origin. |
 | `404 Not Found` | `ROOM_NOT_FOUND` | The room identifier does not match a configured room. |
+| `409 Conflict` | `ROOM_INACTIVE` | The room was deactivated and cannot accept new reservations. |
 | `409 Conflict` | `BOOKING_CONFLICT` | A confirmed booking overlaps the requested time in the same room. |
 | 503 Service Unavailable | `IDENTITY_UNAVAILABLE` | The identity provider cannot verify the current session. Retry when available. |
 
@@ -64,7 +65,7 @@ Errors listed below return a machine-readable `code` and a human-readable `messa
 }
 ```
 
-When the client receives `BOOKING_CONFLICT`, it keeps the form open and refreshes availability so the employee can choose another time. PostgreSQL enforces the existing half-open, active-booking exclusion constraint atomically, including concurrent requests. The API validates that the requested time is still in the future using the database clock before committing.
+A temporary database failure returns 503 with `TEMPORARILY_UNAVAILABLE`. Refresh the agenda and your upcoming reservations before retrying an unconfirmed booking. When the client receives `BOOKING_CONFLICT`, it keeps the form open and refreshes availability so the employee can choose another time. PostgreSQL enforces the existing half-open, active-booking exclusion constraint atomically, including concurrent requests. The API validates that the requested time is still in the future using the database clock before committing.
 
 ## Acceptance checks
 

@@ -69,7 +69,7 @@ All listed errors use the existing booking error shape `{code, message}`.
 }
 ```
 
-The list uses 400, 401 and 503. Cancellation uses all listed error statuses. Requests for another employee's booking and unknown booking IDs produce identical 404 responses, regardless of the reservation's status.
+A temporary database failure returns 503 with `TEMPORARILY_UNAVAILABLE`. The room name is captured when the reservation is created. Owners can still cancel future reservations in inactive rooms. The list uses 400, 401 and 503. Cancellation uses all listed error statuses. Requests for another employee's booking and unknown booking IDs produce identical 404 responses, regardless of the reservation's status.
 
 The database exposes an owner-scoped list function and cancellation function to the trusted application runtime. Direct reads of booking titles/employee IDs and direct updates/deletes remain forbidden for that role. The application derives the employee ID from the authenticated session for each call.
 

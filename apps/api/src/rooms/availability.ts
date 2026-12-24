@@ -1,9 +1,5 @@
 export const OFFICE_TIME_ZONE = 'America/La_Paz'
 export const OPENING_HOURS = { startTime: '08:00', endTime: '18:00' }
-export const INVALID_DATE = 'Date must be a valid YYYY-MM-DD calendar date.'
-export const ROOM_NOT_FOUND = 'Room not found.'
-
-export type Room = { id: string; name: string }
 export type Slot = { startTime: string; endTime: string; status: 'available' | 'occupied' | 'past' }
 export type Availability = {
   roomId: string

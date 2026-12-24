@@ -1,0 +1,94 @@
+.workspace .room-catalog-filters {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.workspace .room-catalog-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, .65fr);
+  gap: 10px;
+}
+.workspace .room-catalog-fields label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.workspace .room-catalog-fields input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font: inherit;
+}
+.workspace .room-catalog-fields input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.workspace .room-amenities-filter {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.workspace .room-amenities-filter label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  min-height: 32px;
+}
+.workspace .room-amenities-filter input {
+  accent-color: var(--accent);
+}
+.workspace .room-catalog-filters > button {
+  justify-self: start;
+}
+.workspace .room-picker .room-card {
+  align-items: flex-start;
+}
+.workspace .room-picker .room-catalog-meta {
+  line-height: 1.4;
+  margin-block: 4px;
+  overflow-wrap: anywhere;
+}
+.workspace .room-catalog-amenities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.workspace .room-catalog-amenities > span {
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.3;
+  padding: 3px 6px;
+  border-radius: 10px;
+}
+@container (max-width: 760px) {
+  .workspace .room-picker .room-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 490px) {
+  .workspace .room-catalog-fields,
+  .workspace .room-picker .room-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace .room-picker .room-card {
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+}
