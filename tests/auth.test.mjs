@@ -519,7 +519,7 @@ test('AC-02 returns private daily availability for an authenticated employee', a
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('cache-control'), 'no-store')
   const schedule = await response.json()
-  assert.deepEqual(Object.keys(schedule).sort(), ['date', 'openingHours', 'roomId', 'slots', 'timeZone'])
+  assert.deepEqual(Object.keys(schedule).sort(), ['date', 'openWindows', 'openingHours', 'roomId', 'slots', 'timeZone'])
   assert.equal(schedule.roomId, room)
   assert.equal(schedule.date, day)
   assert.equal(schedule.timeZone, 'America/La_Paz')
@@ -544,7 +544,7 @@ test('AC-02 returns private daily availability for an authenticated employee', a
   }
 
   const closed = await (await client.visit(path(room, weekend))).json()
-  assert.deepEqual(closed, { roomId: room, date: weekend, timeZone: 'America/La_Paz', openingHours: null, slots: [] })
+  assert.deepEqual(closed, { roomId: room, date: weekend, timeZone: 'America/La_Paz', openingHours: null, openWindows: [], slots: [] })
   const elapsed = await (await client.visit(path(room, elapsedDay))).json()
   assert.equal(elapsed.slots.length, 20)
   assert.ok(elapsed.slots.every(slot => slot.status === 'past'))
@@ -618,14 +618,16 @@ test('AC-03/04/05 creates employee-owned bookings and resolves overlaps atomical
   for (const invalid of [
     null, [], {}, { ...input, employeeId: secondEmployee }, { ...input, id: randomUUID() },
     { ...input, title: null }, { ...input, title: 5 }, { ...input, title: 'bad\u0000title' },
-    { ...input, roomId: '' }, { ...input, date: '2030-02-30' }, { ...input, date: weekend }, { ...input, date: '2020-01-06' },
-    { ...input, startTime: '07:30' }, { ...input, startTime: '10:15' }, { ...input, startTime: '10:00\n' },
-    { ...input, startTime: '18:00', durationMinutes: 30 }, { ...input, startTime: '17:30' },
+    { ...input, roomId: '' }, { ...input, date: '2030-02-30' }, { ...input, date: '2020-01-06' },
+    { ...input, startTime: '10:15' }, { ...input, startTime: '10:00\n' },
     { ...input, durationMinutes: 45 }, { ...input, durationMinutes: '60' },
   ]) {
     const invalidResponse = await post(first, invalid)
     assert.equal(invalidResponse.status, 400, `Invalid input should be rejected: ${JSON.stringify(invalid)}`)
     await assertError(invalidResponse, 400, 'INVALID_BOOKING')
+  }
+  for (const closed of [{ date: weekend }, { startTime: '07:30' }, { startTime: '18:00' }, { startTime: '17:30' }]) {
+    await assertError(await post(first, { ...input, ...closed }), 409, 'ROOM_CLOSED')
   }
   await assertError(await post(first, { ...input, roomId: 'missing-room' }), 404, 'ROOM_NOT_FOUND')
   assert.equal((await admin.query('SELECT id FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])).rowCount, 0)
@@ -1125,7 +1127,8 @@ test('room management binds impact to the actor, room and current reservations, 
   await runtime.connect()
   try {
     for (const sql of ['UPDATE rooms SET active=false', 'DELETE FROM rooms', 'SELECT id FROM bookings', 'SELECT * FROM domain_commands',
-      'SELECT * FROM domain_audit','SELECT * FROM booking_events', "SELECT public.room_impact_data('room-andes',now())"]) {
+      'SELECT * FROM room_closures','SELECT * FROM room_weekly_windows',
+      "SELECT public.room_day_policy('room-andes',current_date)", 'SELECT * FROM domain_audit','SELECT * FROM booking_events', "SELECT public.room_impact_data('room-andes',now())"]) {
       await assert.rejects(runtime.query(sql), { code: '42501' })
     }
   } finally { await runtime.end() }
@@ -1135,6 +1138,91 @@ test('room management binds impact to the actor, room and current reservations, 
   await call(admin, url, 503, 'TEMPORARILY_UNAVAILABLE', held)
   await db.query('ROLLBACK')
   assert.equal((await call(admin, url, 200, null, held)).capacity, 16)
+  const range = url + '/schedule?from=2030-01-07&to=2030-01-13'
+  const closures = url + '/closures'
+  const dayAvailability = day => origin + '/api/rooms/' + id + '/availability?date=' + day
+  const read = () => call(admin, range, 200)
+  await call(employee, range, 403, 'ADMIN_REQUIRED')
+  await call(admin, range + '&to=2030-01-13', 400, 'INVALID_REQUEST')
+  await call(admin, url + '/schedule?from=2030-01-01&to=2031-01-02', 400, 'INVALID_REQUEST')
+  const initial = await read()
+  assert.equal(initial.weekly.length, 7)
+  assert.deepEqual(initial.weekly[5].windows, [])
+  const scheduleImpact = (version, command, change, status = 200, code) => {
+    const options = write('POST', { version, command, change })
+    delete options.headers['Idempotency-Key']
+    return call(admin, url + '/impact', status, code, options)
+  }
+  const confirm = (method, impact, change) => write(method, { version: impact.version, ...change, impactToken: impact.impactToken })
+  if (deactivate.status === 200) {
+    await call(admin, url + '/status', 200, null, write('PUT', { version: initial.version, active: true, reason: 'Repairs completed' }))
+  }
+  const { version } = await read()
+  const saturday = '2030-01-12'
+  const weekly = initial.weekly.map(day => ({ ...day, windows: day.weekday !== 6 ? day.windows : [
+    { startTime: '23:00', endTime: '24:00' }, { startTime: '00:00', endTime: '00:30' }, { startTime: '00:30', endTime: '01:00' },
+  ] }))
+  const hours = { weekly, reason: 'Weekend support' }
+  for (const bad of [weekly.slice(1), [...weekly.slice(1), weekly[1]], weekly.map(day => ({ ...day, windows: [
+    { startTime: '08:00', endTime: '09:00' }, { startTime: '08:30', endTime: '10:00' },
+  ] }))]) await scheduleImpact(version, 'weekly', { ...hours, weekly: bad }, 400, 'INVALID_REQUEST')
+  const opening = await scheduleImpact(version, 'weekly', hours)
+  const save = confirm('PUT', opening, hours)
+  const updated = await call(admin, url + '/weekly', 200, null, save)
+  assert.deepEqual(updated.weekly[5].windows, [{ startTime: '00:00', endTime: '01:00' }, { startTime: '23:00', endTime: '24:00' }])
+  assert.deepEqual(await call(admin, url + '/weekly', 200, null, save), updated)
+  await call(admin, url + '/weekly', 409, 'STALE_ROOM', confirm('PUT', opening, hours))
+  const day = await call(employee, dayAvailability(saturday), 200)
+  assert.deepEqual(day.openWindows, updated.weekly[5].windows)
+  assert.equal(day.slots[2].status, 'closed')
+  const weekendSlot = { ...slot, date: saturday, startTime: '23:00' }
+  const reserveAt = (data, status, code) => call(employee, origin + '/api/bookings', status, code, book(data))
+  await reserveAt({ ...weekendSlot, startTime: '00:30' }, 409, 'ROOM_CLOSED')
+  await reserveAt({ ...weekendSlot, startTime: '23:30' }, 400, 'INVALID_BOOKING')
+  const holiday = { date: saturday, kind: 'holiday', startTime: '00:00', endTime: '24:00', reason: 'Office holiday' }
+  const firstPreview = await scheduleImpact(updated.version, 'closure_create', holiday)
+  assert.equal(firstPreview.affectedCount, 0)
+  const late = await reserveAt(weekendSlot, 201)
+  assert.equal(late.endTime, '24:00')
+  await call(admin, closures, 409, 'IMPACT_CHANGED', confirm('POST', firstPreview, holiday))
+  const affected = await scheduleImpact(updated.version, 'closure_create', holiday)
+  assert.deepEqual(affected.affectedRanges, [{ date: saturday, startTime: '23:00', endTime: '24:00' }])
+  await call(admin, closures, 409, 'IMPACT_CHANGED', confirm('POST', affected, { ...holiday, reason: 'Changed reason' }))
+  const createClosure = confirm('POST', affected, holiday)
+  const created = await call(admin, closures, 201, null, createClosure)
+  const target = closures + '/' + created.closure.id
+  assert.deepEqual(await call(admin, target, 200), created)
+  assert.deepEqual(await call(admin, closures, 201, null, createClosure), created)
+  await call(employee, target, 403, 'ADMIN_REQUIRED')
+  await call(admin, root + '/room-andes/closures/' + created.closure.id, 404, 'CLOSURE_NOT_FOUND')
+  const closedDay = await call(employee, dayAvailability(saturday), 200)
+  assert.deepEqual(closedDay.openWindows, [])
+  assert.equal(closedDay.slots.at(-1).status, 'occupied')
+  assert.ok(!JSON.stringify(closedDay).includes(holiday.reason))
+  await scheduleImpact(created.version, 'closure_create', holiday, 409, 'CLOSURE_CONFLICT')
+  await call(employee, origin + '/api/bookings/' + late.id, 204, null, { method: 'DELETE', headers: { Origin: origin } })
+  assert.deepEqual((await call(employee, dayAvailability(saturday), 200)).slots, [])
+  const maintenance = { ...holiday, kind: 'maintenance', startTime: '00:30', endTime: '01:00', reason: 'Display replacement' }
+  const update = await scheduleImpact(created.version, 'closure_update', { ...maintenance, closureId: created.closure.id })
+  const changed = await call(admin, target, 200, null, confirm('PUT', update, maintenance))
+  assert.equal(changed.closure.kind, 'maintenance')
+  await reserveAt({ ...weekendSlot, startTime: '00:00' }, 409, 'ROOM_CLOSED')
+  await reserveAt({ ...weekendSlot, startTime: '00:00', durationMinutes: 30 }, 201)
+  const remove = { reason: 'Work completed' }
+  const deletion = await scheduleImpact(changed.version, 'closure_delete', { ...remove, closureId: created.closure.id })
+  const removed = await call(admin, target, 200, null, confirm('DELETE', deletion, remove))
+  assert.equal(removed.closureId, created.closure.id)
+  await call(admin, target, 404, 'CLOSURE_NOT_FOUND')
+  const racePreview = await scheduleImpact(removed.version, 'closure_create', holiday)
+  const [newBooking, newClosure] = await Promise.all([
+    employee.visit(origin + '/api/bookings', book(weekendSlot)), admin.visit(closures, confirm('POST', racePreview, holiday)),
+  ])
+  assert.ok(newBooking.status === 201 && newClosure.status === 409 || newBooking.status === 409 && newClosure.status === 201)
+  const rejected = await (newBooking.status === 201 ? newClosure : newBooking).json()
+  assert.equal(rejected.code, newBooking.status === 201 ? 'IMPACT_CHANGED' : 'ROOM_CLOSED')
+  const history = await db.query("SELECT action, affected_count FROM domain_audit WHERE target_kind='schedule' AND target_id=$1 ORDER BY created_at", [id])
+  assert.deepEqual(history.rows.slice(0, 4).map(row => row.action), ['weekly', 'closure_create', 'closure_update', 'closure_delete'])
+  assert.equal(history.rows[1].affected_count, 1)
   await signOut(admin)
   await signOut(employee)
 })

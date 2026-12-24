@@ -2,7 +2,8 @@ import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common'
 import { Pool, type PoolClient } from 'pg'
 import { AUTH_CONFIG, type AuthConfig } from '../auth/auth-config'
 import { withActorTransaction, type SessionActor } from '../auth/session-state'
-import { OFFICE_TIME_ZONE, OPENING_HOURS, type Availability, type Slot } from './availability'
+import type { Availability } from './availability'
+import type { ScheduleChange } from './schedule-contract'
 import { ROOM_ERRORS, RoomError, type RoomErrorCode, type AdminRoom, type AdminRoomQuery, type ImpactChange,
   type Room, type RoomChange, type RoomDetail, type RoomFilters } from './room-contract'
 import { RoomSigning } from './room-crypto'
@@ -34,6 +35,7 @@ export class RoomsRepository implements OnApplicationShutdown {
         if (error instanceof RoomError) throw error
         const sqlState = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
         if (sqlState === 'P0001' && error instanceof Error && Object.hasOwn(ROOM_ERRORS, error.message)) throw new RoomError(error.message as RoomErrorCode)
+        if (sqlState === '23P01') throw new RoomError('CLOSURE_CONFLICT')
         if (sqlState === '23514' || sqlState === '23502') throw new RoomError('INVALID_REQUEST')
         if (attempt < 1 && (sqlState === '40P01' || sqlState === '40001' || sqlState === '55P03')) continue
         throw new RoomError('TEMPORARILY_UNAVAILABLE')
@@ -74,29 +76,36 @@ export class RoomsRepository implements OnApplicationShutdown {
     })
   }
 
-  availability(actor: SessionActor, roomId: string, date: string, closed: boolean): Promise<Availability> {
+  availability(actor: SessionActor, roomId: string, date: string): Promise<Availability> {
     return this.transaction(actor, false, async client => {
-      // Room eligibility and occupancy come from the same statement snapshot.
-      const { rows: [result] } = await client.query<{ slots: Slot[] }>(`
-        SELECT CASE WHEN $6::boolean THEN '[]'::jsonb ELSE coalesce((
-          SELECT jsonb_agg(jsonb_build_object('startTime',to_char(slot,'HH24:MI'),
-            'endTime',to_char(slot + interval '30 minutes','HH24:MI'),
-            'status', CASE WHEN (slot AT TIME ZONE $5::text) <= statement_timestamp() THEN 'past'
-              WHEN EXISTS (SELECT 1 FROM public.bookings b WHERE b.room_id=r.id AND b.canceled_at IS NULL
-                AND b.starts_at < ((slot + interval '30 minutes') AT TIME ZONE $5::text)
-                AND b.ends_at > (slot AT TIME ZONE $5::text)) THEN 'occupied' ELSE 'available' END) ORDER BY slot)
-          FROM generate_series($2::date + $3::time,$2::date + $4::time - interval '30 minutes',interval '30 minutes') AS schedule(slot)
-        ),'[]'::jsonb) END AS slots FROM public.rooms r WHERE r.id=$1 AND r.active
-      `, [roomId, date, OPENING_HOURS.startTime, OPENING_HOURS.endTime, OFFICE_TIME_ZONE, closed])
-      if (!result) throw new RoomError('ROOM_NOT_FOUND')
-      return { roomId, date, timeZone: OFFICE_TIME_ZONE, openingHours: closed ? null : OPENING_HOURS, slots: result.slots }
+      const { rows } = await client.query('SELECT public.room_availability($1,$2,$3) AS data', [actor, roomId, date])
+      return rows[0].data
     })
   }
 
-  preview(actor: SessionActor, roomId: string, change: ImpactChange) {
+  schedule(actor: SessionActor, roomId: string, range?: { from: string; to: string }, closureId?: string) {
+    return this.transaction(actor, true, async client => {
+      const { rows } = await client.query('SELECT public.read_room_schedule($1,$2,$3,$4,$5) AS data',
+        [actor, roomId, range?.from, range?.to, closureId])
+      return rows[0].data
+    })
+  }
+
+  scheduleCommand(actor: SessionActor, key: string, roomId: string, change: ScheduleChange, token: string) {
+    const impact = this.signing.verify(actor.employeeId, roomId, change, token)
+    return this.transaction(actor, true, async client => {
+      const { rows } = await client.query<{ receipt: { status: number; body: { closure?: { id: string } } } }>(
+        'SELECT public.apply_room_schedule($1,$2,$3,$4,$5,$6,$7) AS receipt',
+        [actor, key, this.signing.fingerprint({ roomId, change, token }), roomId, change, impact?.digest, impact?.expiry])
+      return rows[0].receipt
+    })
+  }
+
+  preview(actor: SessionActor, roomId: string, change: ImpactChange | ScheduleChange) {
     return this.transaction(actor, true, async client => {
       const { rows: [{ preview }] } = await client.query<{ preview: ImpactData }>(
-        'SELECT public.preview_room_deactivation($1::jsonb,$2,$3::int) AS preview', [JSON.stringify(actor), roomId, change.version])
+        'action' in change ? 'SELECT public.preview_room_schedule($1,$2,$3) AS preview' :
+          'SELECT public.preview_room_deactivation($1,$2,$3) AS preview', [actor, roomId, 'action' in change ? change : change.version])
       const { digest, expiresAtMs, ...details } = preview
       return { ...details, expiresAt: new Date(expiresAtMs).toISOString(), impactToken: this.signing.sign(actor.employeeId, roomId, change, digest, expiresAtMs) }
     })

@@ -51,7 +51,7 @@ export function ApiCreateBooking() {
     ApiOperation({
       summary: 'Create a room booking',
       description: [
-        'Sign in on the Room Booking page and select a future weekday in Bolivia time. The server associates the booking with the signed-in employee.',
+        'Sign in on the Room Booking page and select a future opening window in Bolivia time. The server associates the booking with the signed-in employee.',
         '',
         '```js',
         "const response = await fetch('/api/bookings', {",
@@ -89,7 +89,7 @@ export function ApiCreateBooking() {
             properties: {
               ...requestProperties,
               id: { type: 'string', format: 'uuid' },
-              endTime: requestProperties.startTime,
+              endTime: { type: 'string', pattern: '^(?:(?:[01][0-9]|2[0-3]):(?:00|30)|24:00)$' },
               title: { type: 'string', nullable: true },
             },
           },
@@ -97,12 +97,12 @@ export function ApiCreateBooking() {
         },
       },
     }),
-    ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid JSON, fields, date, start time, duration, or opening hours.')),
+    ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid JSON, fields, date, start time, duration, or end after midnight.')),
     ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing, expired or revoked.')),
     ApiServiceUnavailableResponse(responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Identity verification or booking transaction temporarily unavailable.')),
     ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'The request origin is missing or different from the application origin.')),
     ApiNotFoundResponse(responseError('ROOM_NOT_FOUND', 'The selected room does not exist.')),
-    ApiConflictResponse(responseErrors(['BOOKING_CONFLICT','ROOM_INACTIVE'], 'The requested booking overlaps an active booking or the room is inactive.')),
+    ApiConflictResponse(responseErrors(['BOOKING_CONFLICT','ROOM_INACTIVE','ROOM_CLOSED'], 'The requested booking overlaps an active booking or the room is inactive or closed.')),
   )
 }
 
@@ -139,7 +139,7 @@ export function ApiListBookings() {
                 ...requestProperties,
                 id: { type: 'string', format: 'uuid' },
                 roomName: { type: 'string' },
-                endTime: requestProperties.startTime,
+                endTime: { type: 'string', pattern: '^(?:(?:[01][0-9]|2[0-3]):(?:00|30)|24:00)$' },
                 title: { type: 'string', nullable: true },
               },
             },
