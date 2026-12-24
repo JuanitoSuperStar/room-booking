@@ -71,8 +71,12 @@ export async function storedSession(client: PoolClient, actor: SessionActor, req
 // A future management command can exclusively lock the same employee before revocation.
 export async function withActorTransaction<T>(
   pool: Pool, actor: SessionActor, revoked: () => Error, run: (client: PoolClient) => Promise<T>,
+  bounded = false,
 ) {
   return transaction(pool, async client => {
+    // Bound waits before taking the employee and session locks. A blocked room
+    // mutation must release these locks so access revocation can proceed.
+    if (bounded) await client.query("SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '8s'")
     const { rowCount } = await client.query(`
       SELECT 1 FROM employees
       WHERE id = $1::uuid AND access_generation = $2 AND NOT access_blocked AND access_role = $3

@@ -2,12 +2,12 @@ import React from 'react'
 import assert from 'node:assert/strict'
 import { after, afterEach, test } from 'node:test'
 import { JSDOM } from 'jsdom'
-import { MemoryRouter } from 'react-router-dom'
-import { officeDate, type Availability, type Slot } from '../src/features/availability/availability'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { officeDate, type Availability, type Room, type Slot } from '../src/features/availability/availability'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:5173' })
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
-const { render, screen, fireEvent, within, waitFor, cleanup } = await import('@testing-library/react')
+const { act, render, screen, fireEvent, within, waitFor, cleanup } = await import('@testing-library/react')
 const { RoomAvailability } = await import('../src/features/availability/RoomAvailability')
 const { ToastProvider } = await import('../src/shared/ui/Toast')
 const originalFetch = globalThis.fetch
@@ -31,13 +31,32 @@ function schedule(roomId: string, date: string): Availability {
   return { roomId, date, timeZone: 'America/La_Paz', openingHours: closed ? null : { startTime: '08:00', endTime: '18:00' }, slots: closed ? [] : slots }
 }
 
-function mockApi(options: { failure?: () => number | undefined; requests?: string[] } = {}) {
-  globalThis.fetch = async input => {
+function mockApi(options: {
+  failure?: (roomId: string) => number | undefined
+  requests?: string[]
+  catalog?: () => Room[]
+  catalogDelay?: (query: URLSearchParams, signal?: AbortSignal | null) => Promise<void> | undefined
+} = {}) {
+  globalThis.fetch = async (input, init) => {
     const url = new URL(String(input), 'http://localhost:5173')
     options.requests?.push(url.pathname + url.search)
-    if (url.pathname === '/api/rooms') return Response.json(rooms)
+    if (url.pathname === '/api/rooms') {
+      const catalog = options.catalog?.() ?? rooms
+      const q = url.searchParams.get('q')?.toLowerCase()
+      const loc = url.searchParams.get('location')?.toLowerCase()
+      const min = url.searchParams.get('minCapacity')
+      const amenities = url.searchParams.getAll('amenity')
+      const matching = catalog.filter((room: Room) => {
+        return (!q || room.name.toLowerCase().includes(q) || room.location?.toLowerCase().includes(q)) &&
+          (!loc || room.location?.toLowerCase().includes(loc)) &&
+          (!min || room.capacity != null && room.capacity >= Number(min)) &&
+          amenities.every(amenity => room.amenities?.some(value => value === amenity))
+      })
+      await options.catalogDelay?.(url.searchParams, init?.signal)
+      return Response.json(matching)
+    }
     const roomId = url.pathname.split('/')[3]
-    const failure = options.failure?.()
+    const failure = options.failure?.(roomId)
     if (failure) return new Response(null, { status: failure })
     return Response.json(schedule(roomId, url.searchParams.get('date')!))
   }
@@ -97,4 +116,113 @@ test('retries failures while retaining room and date, and handles expired sessio
   fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
   await waitFor(() => assert.equal(expired, 1))
   assert.equal(screen.queryAllByRole('listitem').length, 0)
+})
+
+
+const detailedRooms: Room[] = [
+  { id: 'room-andes', name: 'Andes', location: 'North office', capacity: 8, amenities: ['wifi', 'whiteboard'] },
+  { id: 'room-sajama', name: 'Sajama', location: 'South office', capacity: 12, amenities: ['wifi', 'display'] },
+  { id: 'room-tunari', name: 'Tunari', location: null, capacity: null, amenities: [] },
+]
+
+function RouteProbe() {
+  const location = useLocation()
+  return <output aria-label="Current route">{location.pathname + location.search}</output>
+}
+
+test('filters the real catalog by name, location, capacity and all amenities without persisting filters', async () => {
+  const requests: string[] = []
+  mockApi({ requests, catalog: () => detailedRooms })
+  render(<MemoryRouter initialEntries={['/availability?date=' + weekday]}><ToastProvider>
+    <RoomAvailability onSessionExpired={() => assert.fail('Unexpected expired session')} /><RouteProbe />
+  </ToastProvider></MemoryRouter>)
+  await screen.findByText('19 available times')
+  assert.ok(screen.getByText('Location: North office · Capacity: 8 seats'))
+  assert.ok(screen.getByText('Location: Not set · Capacity: Not set'))
+  assert.ok(screen.getByText('No amenities recorded'))
+  fireEvent.change(screen.getByLabelText('Search rooms'), { target: { value: 'South' } })
+  fireEvent.change(screen.getByLabelText('Location'), { target: { value: 'office' } })
+  fireEvent.change(screen.getByLabelText('Minimum capacity'), { target: { value: '10' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Wi-Fi' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Display' }))
+  await screen.findByRole('radio', { name: /Sajama/ })
+  await waitFor(() => assert.equal(screen.getAllByRole('radio').length, 1))
+  assert.ok(requests.some(path => {
+    const url = new URL(path, 'http://localhost')
+    return url.pathname === '/api/rooms' && url.searchParams.get('q') === 'South' &&
+      url.searchParams.get('location') === 'office' && url.searchParams.get('minCapacity') === '10' &&
+      url.searchParams.getAll('amenity').join(',') === 'wifi,display'
+  }))
+  assert.ok(!screen.getByLabelText('Current route').textContent?.includes('minCapacity'))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Whiteboard' }))
+  await screen.findByText('No matching rooms.')
+  assert.equal(screen.queryAllByRole('radio').length, 0)
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+  await waitFor(() => assert.equal(screen.getAllByRole('radio').length, 3))
+  assert.equal((screen.getByLabelText('Search rooms') as HTMLInputElement).value, '')
+})
+
+test('ignores catalog results from a superseded search even when the old response arrives last', async () => {
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  let oldSignal: AbortSignal | null | undefined
+  mockApi({
+    catalog: () => detailedRooms,
+    catalogDelay(query, signal) {
+      if (query.get('q') === 'North') { oldSignal = signal; return delayed }
+    },
+  })
+  render(<MemoryRouter><ToastProvider><RoomAvailability onSessionExpired={() => {}} /></ToastProvider></MemoryRouter>)
+  await screen.findByRole('radio', { name: /Andes/ })
+  fireEvent.change(screen.getByLabelText('Search rooms'), { target: { value: 'North' } })
+  await waitFor(() => assert.ok(oldSignal))
+  fireEvent.change(screen.getByLabelText('Search rooms'), { target: { value: 'South' } })
+  await screen.findByRole('radio', { name: /Sajama/ })
+  assert.equal(oldSignal?.aborted, true)
+  await act(async () => { release(); await delayed })
+  assert.equal(screen.queryByRole('radio', { name: /Andes/ }), null)
+  assert.equal(screen.getAllByRole('radio').length, 1)
+})
+
+test('refreshes the catalog on availability 404 and clears the disappeared room selection', async () => {
+  let inactive = false
+  let catalogReads = 0
+  mockApi({
+    catalog() { catalogReads++; return inactive ? detailedRooms.filter(room => room.id !== 'room-sajama') : detailedRooms },
+    failure(roomId) { return inactive && roomId === 'room-sajama' ? 404 : undefined },
+  })
+  render(<MemoryRouter initialEntries={['/availability?room=room-sajama&date=' + weekday]}><ToastProvider>
+    <RoomAvailability onSessionExpired={() => assert.fail('Unexpected expired session')} /><RouteProbe />
+  </ToastProvider></MemoryRouter>)
+  await screen.findByText('20 available times')
+  assert.ok(screen.getByRole('heading', { name: 'Sajama' }))
+  inactive = true
+  fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
+  await screen.findByText('Choose a meeting room to view its availability.')
+  assert.ok(catalogReads >= 2)
+  assert.equal(screen.queryByRole('radio', { name: /Sajama/ }), null)
+  await waitFor(() => assert.equal(screen.getByLabelText('Current route').textContent, '/availability?date=' + full))
+  assert.ok(screen.getAllByRole('radio').every(radio => !(radio as HTMLInputElement).checked))
+  assert.equal(screen.queryAllByRole('listitem').length, 0)
+  fireEvent.click(screen.getByRole('radio', { name: /Andes/ }))
+  await screen.findByText('No available times', { selector: '.message' })
+  assert.ok(screen.getByRole('heading', { name: 'Andes' }))
+})
+
+test('bounds automatic refresh if the catalog still lists a room with unavailable detail', async () => {
+  let catalogReads = 0
+  mockApi({
+    catalog() { catalogReads++; return detailedRooms },
+    failure(roomId) { return roomId === 'room-sajama' ? 404 : undefined },
+  })
+  render(<MemoryRouter initialEntries={['/availability?room=room-sajama&date=' + weekday]}><ToastProvider>
+    <RoomAvailability onSessionExpired={() => assert.fail('Unexpected expired session')} />
+  </ToastProvider></MemoryRouter>)
+  await screen.findByText('Choose a meeting room to view its availability.')
+  assert.equal(catalogReads, 2)
+  assert.equal(screen.queryByRole('radio', { name: /Sajama/ }), null)
+  assert.equal(screen.queryByRole('alert'), null)
+  fireEvent.click(screen.getByRole('radio', { name: /Andes/ }))
+  await screen.findByText('19 available times')
+  assert.equal(catalogReads, 2)
 })

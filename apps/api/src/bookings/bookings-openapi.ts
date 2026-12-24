@@ -37,6 +37,15 @@ function responseError(code: BookingErrorCode, description: string) {
   }
 }
 
+function responseErrors(codes: BookingErrorCode[], description: string) {
+  return { description, content: { 'application/json': {
+    schema: { type: 'object', required: ['code', 'message'], properties: {
+      code: { type: 'string', enum: codes }, message: { type: 'string' },
+    } },
+    examples: Object.fromEntries(codes.map(code => [code, { value: bookingErrorExample(code) }])),
+  } } }
+}
+
 export function ApiCreateBooking() {
   return applyDecorators(
     ApiOperation({
@@ -90,10 +99,10 @@ export function ApiCreateBooking() {
     }),
     ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid JSON, fields, date, start time, duration, or opening hours.')),
     ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing, expired or revoked.')),
-    ApiServiceUnavailableResponse(responseError('IDENTITY_UNAVAILABLE', 'The identity provider could not verify the current session.')),
+    ApiServiceUnavailableResponse(responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Identity verification or booking transaction temporarily unavailable.')),
     ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'The request origin is missing or different from the application origin.')),
     ApiNotFoundResponse(responseError('ROOM_NOT_FOUND', 'The selected room does not exist.')),
-    ApiConflictResponse(responseError('BOOKING_CONFLICT', 'The requested booking overlaps an active booking in the same room.')),
+    ApiConflictResponse(responseErrors(['BOOKING_CONFLICT','ROOM_INACTIVE'], 'The requested booking overlaps an active booking or the room is inactive.')),
   )
 }
 
@@ -144,7 +153,7 @@ export function ApiListBookings() {
     }),
     ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Unexpected query parameters or request body.')),
     ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing, expired or revoked.')),
-    ApiServiceUnavailableResponse(responseError('IDENTITY_UNAVAILABLE', 'The identity provider could not verify the current session.')),
+    ApiServiceUnavailableResponse(responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Identity verification or booking transaction temporarily unavailable.')),
   )
 }
 
@@ -166,7 +175,7 @@ export function ApiCancelBooking() {
     ApiNoContentResponse({ description: 'The booking was canceled or was already canceled by its owner.' }),
     ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid booking identifier, unexpected body or query parameters.')),
     ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'The employee session is missing, expired or revoked.')),
-    ApiServiceUnavailableResponse(responseError('IDENTITY_UNAVAILABLE', 'The identity provider could not verify the current session.')),
+    ApiServiceUnavailableResponse(responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Identity verification or booking transaction temporarily unavailable.')),
     ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'The request origin is missing or different from the application origin.')),
     ApiNotFoundResponse(responseError('BOOKING_NOT_FOUND', 'No booking with this identifier belongs to the signed-in employee.')),
     ApiConflictResponse(responseError('BOOKING_STARTED', 'The active booking has reached its start time.')),

@@ -132,10 +132,30 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.deepEqual(await response.json(), operation.responses[status].content['application/json'].example)
     }
     const rooms = contract.paths['/api/rooms'].get
+    for (const [path, method] of [
+      ['/api/admin/rooms', 'get'], ['/api/admin/rooms', 'post'],
+      ['/api/admin/rooms/{roomId}', 'get'], ['/api/admin/rooms/{roomId}', 'patch'],
+      ['/api/admin/rooms/{roomId}/impact', 'post'], ['/api/admin/rooms/{roomId}/status', 'put'],
+    ]) {
+      const operation = contract.paths[path][method]
+      assert.deepEqual(operation.security, [{ roomBookingSession: [] }])
+      assert.match(operation.description, /fetch\(/)
+      for (const status of [method === 'post' && path.endsWith('/rooms') ? '201' : '200', '400','401','403','503']) {
+        assert.ok(operation.responses[status].content['application/json'].schema)
+      }
+      if (method !== 'get') {
+        assert.ok(operation.parameters.some(p => p.name === 'Origin' && p.required))
+        assert.equal(operation.parameters.some(p => p.name === 'Idempotency-Key' && p.required), !path.endsWith('/impact'))
+        assert.ok(operation.requestBody.content['application/json'].examples)
+      }
+      const response = await fetch(base + path.replace('{roomId}', 'room-andes'), { method: method.toUpperCase() })
+      assert.equal(response.status, 401)
+      assert.deepEqual(await response.json(), operation.responses['401'].content['application/json'].example)
+    }
     const availability = contract.paths['/api/rooms/{roomId}/availability'].get
-    assert.deepEqual(Object.keys(rooms.responses), ['200', '401', '503'])
+    assert.deepEqual(Object.keys(rooms.responses), ['200', '400', '401', '503'])
     assert.deepEqual(Object.keys(availability.responses), ['200', '400', '401', '404', '503'])
-    assert.equal(rooms.responses['200'].content['application/json'].example.length, 3)
+    assert.equal(rooms.responses['200'].content['application/json'].example.length, 1)
     const daily = availability.responses['200'].content['application/json']
     assert.deepEqual(daily.schema.properties.slots.items.properties.status.enum, ['available', 'occupied', 'past'])
     assert.equal(daily.examples.weekday.value.slots.length, 20)
@@ -166,8 +186,9 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.equal(bookingBody.examples.withoutTitle.value.title, undefined)
     for (const [status, code] of [['400', 'INVALID_BOOKING'], ['401', 'AUTHENTICATION_REQUIRED'], ['403', 'INVALID_ORIGIN'], ['404', 'ROOM_NOT_FOUND'], ['409', 'BOOKING_CONFLICT']]) {
       const body = booking.responses[status].content['application/json']
-      assert.equal(body.example.code, code)
-      assert.ok(body.example.message)
+      const example = body.example ?? body.examples[code].value
+      assert.equal(example.code, code)
+      assert.ok(example.message)
     }
     const unauthenticatedBooking = await fetch(base + '/api/bookings', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bookingBody.examples.withTitle.value),
@@ -372,7 +393,7 @@ test('administration validates inputs before directory commands and after author
       employeeId: actorId, sessionId: 'sid', generation: 0, role: auth,
       expiresAt: Date.now() + 1000, issuer: 'http://localhost:8080/realms/room-booking', subject: 'actor',
     }
-    req.roomBookingProfile = { permissions: auth === 'administrator' ? ['users:read', 'users:manage'] : [] }
+    req.roomBookingProfile = { permissions: auth === 'administrator' ? ['users:read', 'users:manage', 'rooms:read', 'rooms:manage'] : [] }
     // The mock does not persist a browser session.
     Object.defineProperty(req.session, 'providerSid', { value: 'provider-sid', configurable: true })
     return 'valid'

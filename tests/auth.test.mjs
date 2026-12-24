@@ -450,10 +450,12 @@ test('AC-02 returns private daily availability for an authenticated employee', a
 
   const list = await client.visit(`${origin}/api/rooms`)
   assert.equal(list.status, 200)
-  assert.deepEqual(await list.json(), [
-    { id: 'room-andes', name: 'Andes' },
-    { id: 'room-sajama', name: 'Sajama' },
-    { id: 'room-tunari', name: 'Tunari' },
+  const catalog = await list.json()
+  const demoIds = ['room-andes', 'room-sajama', 'room-tunari']
+  assert.deepEqual(catalog.filter(room => demoIds.includes(room.id)), [
+    { id: 'room-andes', name: 'Andes', location: null, capacity: null, amenities: [] },
+    { id: 'room-sajama', name: 'Sajama', location: null, capacity: null, amenities: [] },
+    { id: 'room-tunari', name: 'Tunari', location: null, capacity: null, amenities: [] },
   ])
 
   const database = new pg.Client({
@@ -504,14 +506,14 @@ test('AC-02 returns private daily availability for an authenticated employee', a
     const response = await client.visit(path(room, invalid))
     assert.equal(response.status, 400)
     assert.equal(response.headers.get('cache-control'), 'no-store')
-    assert.deepEqual(await response.json(), { statusCode: 400, message: 'Date must be a valid YYYY-MM-DD calendar date.', error: 'Bad Request' })
+    assert.deepEqual(await response.json(), { code: 'INVALID_ROOM_QUERY', message: 'Room filters or date are invalid.' })
   }
   const missingDate = await client.visit(`${origin}/api/rooms/${room}/availability`)
   assert.equal(missingDate.status, 400)
   const missingRoom = await client.visit(path('missing-room', weekend))
   assert.equal(missingRoom.status, 404)
   assert.equal(missingRoom.headers.get('cache-control'), 'no-store')
-  assert.deepEqual(await missingRoom.json(), { statusCode: 404, message: 'Room not found.', error: 'Not Found' })
+  assert.deepEqual(await missingRoom.json(), { code: 'ROOM_NOT_FOUND', message: 'Room not found.' })
 
   const response = await client.visit(path(room, day))
   assert.equal(response.status, 200)
@@ -808,8 +810,10 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
     await assert.rejects(runtime.query('DELETE FROM bookings WHERE id = $1', [ownLate.id]), { code: '42501' })
     const { rows } = await runtime.query(`SELECT
       has_function_privilege(current_user, 'public.employee_upcoming_bookings(uuid)', 'EXECUTE') AS list_allowed,
-      has_function_privilege(current_user, 'public.cancel_employee_booking(uuid,uuid)', 'EXECUTE') AS cancel_allowed`)
+      has_function_privilege(current_user, 'public.cancel_employee_booking(jsonb,uuid)', 'EXECUTE') AS cancel_allowed`)
     assert.deepEqual(rows, [{ list_allowed: true, cancel_allowed: true }])
+    assert.equal((await runtime.query("SELECT to_regprocedure('public.cancel_employee_booking(uuid,uuid)') AS legacy")).rows[0].legacy, null)
+    await assert.rejects(runtime.query("INSERT INTO bookings(room_id,employee_id,starts_at,ends_at) VALUES ($1,$2,now(),now()+interval '30 minutes')", [roomId, firstEmployee.employeeId]), { code: '42501' })
   } finally {
     await runtime.end()
   }
@@ -995,4 +999,142 @@ test('the notification inbox is private, persistent and updated exactly once per
   assert.deepEqual(await list(first), persisted)
   await signOut(first)
   await signOut(second)
+})
+
+test('room management binds impact to the actor, room and current reservations, preserving historical snapshots', async t => {
+  const user = await disposableUser(t, ['employee', 'administrator'])
+  const admin = browser(), employee = browser()
+  const { employeeId: adminId } = await signInAdministrator(admin, user.username, user.password, 'Room fixture')
+  await signIn(employee, ...accounts[0])
+  const db = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking', password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await db.connect()
+  const name = 'Room ' + randomUUID()
+  const root = origin + '/api/admin/rooms'
+  let id
+  t.after(async () => {
+    try {
+      await db.query('ROLLBACK')
+      await db.query('DELETE FROM domain_audit WHERE actor_id=$1', [adminId])
+      await db.query('DELETE FROM domain_commands WHERE actor_id=$1', [adminId])
+      await db.query('DELETE FROM bookings WHERE room_id=$1', [id])
+      await db.query('DELETE FROM rooms WHERE id=$1', [id])
+    } finally { await db.end() }
+  })
+  async function call(client, url, status, code, options) {
+    const response = await client.visit(url, options)
+    assert.equal(response.status, status, url)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    if (status === 204) return
+    const body = await response.json()
+    if (code) assert.equal(body.code, code)
+    return body
+  }
+  const write = (method, data, key = randomUUID()) => ({
+    method, headers: { Origin: origin, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(data),
+  })
+  const create = { name, location: 'West 3', capacity: 12, amenities: ['wifi', 'display'] }
+  const request = write('POST', create)
+  await call(browser(), root, 401, 'AUTHENTICATION_REQUIRED', request)
+  await call(employee, root, 403, 'ADMIN_REQUIRED')
+  await call(employee, root + '/%ff', 403, 'ADMIN_REQUIRED')
+  await call(employee, root, 403, 'ADMIN_REQUIRED', request)
+  await call(admin, root, 403, 'INVALID_ORIGIN', { ...request, headers: { ...request.headers, Origin: 'https://invalid.example' } })
+  await call(admin, root, 400, 'INVALID_REQUEST', write('POST', { ...create, active: true }))
+  await call(admin, root, 400, 'INVALID_REQUEST', { ...request, body: '{"name":"A","name":"B"}' })
+  await call(admin, root, 400, 'INVALID_REQUEST', write('POST', { ...create, amenities: ['wifi', 'wifi'] }))
+  await call(admin, root + '?status=active&status=inactive', 400, 'INVALID_REQUEST')
+  await call(employee, origin + '/api/rooms?minCapacity=0', 400, 'INVALID_ROOM_QUERY')
+  const [response, replay] = await Promise.all([admin.visit(root, request), admin.visit(root, request)])
+  assert.equal(response.status, 201)
+  const room = await response.json()
+  id = room.id
+  assert.equal(replay.status, 201)
+  assert.deepEqual(await replay.json(), room)
+  assert.equal(response.headers.get('location'), '/api/admin/rooms/' + id)
+  const url = root + '/' + id
+  assert.deepEqual(room, { ...create, amenities: ['display','wifi'], id, version: 1, active: true })
+  assert.deepEqual(await call(admin, root, 201, null, request), room)
+  await call(admin, root, 409, 'IDEMPOTENCY_CONFLICT', write('POST', { ...create, capacity: 16 }, request.headers['Idempotency-Key']))
+  const catalog = origin + '/api/rooms?q=' + encodeURIComponent(name.toLowerCase())
+  const filtered = await call(employee, catalog + '&location=WEST&minCapacity=12&amenity=display&amenity=wifi', 200)
+  assert.deepEqual(filtered, [{ ...create, amenities: ['display','wifi'], id }])
+  assert.deepEqual(await call(employee, catalog + '&minCapacity=13', 200), [])
+  assert.deepEqual(await call(employee, catalog + '&amenity=whiteboard', 200), [])
+  assert.equal((await call(admin, root + '?q=' + encodeURIComponent(name) + '&pageSize=1&page=2', 200)).total, 1)
+  const date = '2030-01-07'
+  const slot = { roomId: id, date, startTime: '10:00', durationMinutes: 60, title: 'Private room test' }
+  const book = data => write('POST', data)
+  const preview = async version => {
+    const options = write('POST', { version, command: 'status', change: { active: false, reason: 'Room repairs' } })
+    delete options.headers['Idempotency-Key']
+    return call(admin, url + '/impact', 200, null, options)
+  }
+  const disable = impact => write('PUT', { version: impact.version, active: false, reason: 'Room repairs', impactToken: impact.impactToken })
+  const empty = await preview(1)
+  assert.equal(empty.affectedCount, 0)
+  const booking = await call(employee, origin + '/api/bookings', 201, null, book(slot))
+  await call(admin, url + '/status', 409, 'IMPACT_CHANGED', disable(empty))
+  const edit = write('PATCH', { version: 1, name: name + ' East', capacity: 14 })
+  const edited = await call(admin, url, 200, null, edit)
+  assert.equal(edited.version, 2)
+  await call(admin, url, 409, 'STALE_ROOM', write('PATCH', { version: 1, name: 'Stale name' }))
+  const impact = await preview(2)
+  assert.deepEqual(impact.affectedRanges, [{ date, startTime: '10:00', endTime: '11:00' }])
+  assert.equal(impact.affectedCount, 1)
+  assert.equal(impact.impactToken.includes(booking.id), false)
+  assert.equal((await call(admin, url, 200)).futureBookingCount, 1)
+  await call(admin, url + '/status', 409, 'IMPACT_CHANGED', write('PUT', {
+    version: 2, active: false, reason: 'Another reason', impactToken: impact.impactToken,
+  }))
+  const status = disable(impact)
+  const inactive = await call(admin, url + '/status', 200, null, status)
+  assert.equal(inactive.active, false)
+  assert.deepEqual(await call(admin, url + '/status', 200, null, status), inactive)
+  assert.deepEqual(await call(employee, catalog, 200), [])
+  const availability = origin + '/api/rooms/' + id + '/availability?date=' + date
+  await call(employee, availability, 404, 'ROOM_NOT_FOUND')
+  await call(employee, origin + '/api/bookings', 409, 'ROOM_INACTIVE', book({ ...slot, startTime: '11:00' }))
+  assert.equal((await call(employee, origin + '/api/bookings', 200)).find(b => b.id === booking.id).roomName, name)
+  const inbox = () => call(employee, origin + '/api/notifications', 200)
+  assert.equal((await inbox()).items.find(n => n.bookingId === booking.id).roomName, name)
+  const enabled = await call(admin, url + '/status', 200, null, write('PUT', { version: 3, active: true, reason: 'Work complete' }))
+  assert.equal(enabled.active, true)
+  assert.equal((await call(employee, availability, 200)).slots.find(s => s.startTime === '10:00').status, 'occupied')
+  await call(employee, origin + '/api/bookings/' + booking.id, 204, null, { method: 'DELETE', headers: { Origin: origin } })
+  const events = (await inbox()).items.filter(n => n.bookingId === booking.id)
+  assert.equal(events.length, 2)
+  assert.ok(events.every(n => n.roomName === name))
+  const race = await preview(4)
+  const [reserve, deactivate] = await Promise.all([
+    employee.visit(origin + '/api/bookings', book(slot)), admin.visit(url + '/status', disable(race)),
+  ])
+  assert.ok((reserve.status === 201 && deactivate.status === 409) || (reserve.status === 409 && deactivate.status === 200))
+  if (reserve.status === 201) assert.equal((await deactivate.json()).code, 'IMPACT_CHANGED')
+  else assert.equal((await reserve.json()).code, 'ROOM_INACTIVE')
+  const audit = (await db.query('SELECT action,affected_count,reason FROM domain_audit WHERE actor_id=$1 ORDER BY created_at', [adminId])).rows
+  assert.deepEqual(audit.slice(0,4).map(row => row.action), ['create','edit','deactivate','activate'])
+  assert.equal(audit[2].affected_count, 1)
+  assert.equal(audit[2].reason, 'Room repairs')
+  assert.equal(audit.length, deactivate.status === 200 ? 5 : 4)
+  const runtime = new pg.Client({ host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking_app', password: process.env.APP_DB_PASSWORD ?? 'room_booking_app_dev' })
+  await runtime.connect()
+  try {
+    for (const sql of ['UPDATE rooms SET active=false', 'DELETE FROM rooms', 'SELECT id FROM bookings', 'SELECT * FROM domain_commands',
+      'SELECT * FROM domain_audit','SELECT * FROM booking_events', "SELECT public.room_impact_data('room-andes',now())"]) {
+      await assert.rejects(runtime.query(sql), { code: '42501' })
+    }
+  } finally { await runtime.end() }
+  await db.query('BEGIN')
+  await db.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [id])
+  const held = write('PATCH', { version: deactivate.status === 200 ? 5 : 4, capacity: 16 })
+  await call(admin, url, 503, 'TEMPORARILY_UNAVAILABLE', held)
+  await db.query('ROLLBACK')
+  assert.equal((await call(admin, url, 200, null, held)).capacity, 16)
+  await signOut(admin)
+  await signOut(employee)
 })

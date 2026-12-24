@@ -6,6 +6,7 @@ const workspaceRoutes = [
   '/bookings?booking=1f67f1fc-77ea-414f-abad-31c0820cfddb',
   '/notifications',
   '/admin/users',
+  '/admin/rooms',
 ]
 
 export async function verifyWebSurface(base) {

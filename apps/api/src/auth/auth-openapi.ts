@@ -4,6 +4,7 @@ import {
   ApiFoundResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiQuery, ApiSeeOtherResponse,
   ApiUnauthorizedResponse, ApiServiceUnavailableResponse,
 } from '@nestjs/swagger'
+import { ADMIN_PERMISSIONS } from './roles'
 
 export const SESSION_SECURITY_SCHEME = 'roomBookingSession'
 
@@ -54,14 +55,14 @@ export const sessionProfileResponse = {
           employeeId: { type: 'string', format: 'uuid' },
           displayName: { type: 'string' },
           roles: { type: 'array', items: { type: 'string', enum: ['employee', 'administrator'] } },
-          permissions: { type: 'array', items: { type: 'string', enum: ['users:read', 'users:manage'] } },
+          permissions: { type: 'array', items: { type: 'string', enum: [...ADMIN_PERMISSIONS] } },
         },
       },
       example: {
         employeeId: 'a1b2c3d4-9876-4321-8765-123456789abc',
         displayName: 'Office Administrator',
         roles: ['employee', 'administrator'],
-        permissions: ['users:read', 'users:manage'],
+        permissions: [...ADMIN_PERMISSIONS],
       },
     },
   },

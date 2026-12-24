@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, index, integer, json, jsonb, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
+import { boolean, check, foreignKey, index, integer, json, jsonb, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
 
 export const employees = pgTable(
   'employees',
@@ -71,7 +71,20 @@ export const managementAudit = pgTable('management_audit', {
 export const rooms = pgTable('rooms', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
-})
+  location: text('location'),
+  capacity: integer('capacity'),
+  amenities: text('amenities').array().default(sql`ARRAY[]::text[]`).notNull(),
+  active: boolean('active').default(true).notNull(),
+  version: integer('version').default(1).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+}, table => [
+  check('rooms_name_valid', sql`char_length(${table.name}) BETWEEN 1 AND 80 AND btrim(${table.name}) = ${table.name} AND ${table.name} !~ '[[:cntrl:]]'`),
+  check('rooms_location_valid', sql`${table.location} IS NULL OR (char_length(${table.location}) BETWEEN 1 AND 120 AND btrim(${table.location}) = ${table.location} AND ${table.location} !~ '[[:cntrl:]]')`),
+  check('rooms_capacity_valid', sql`${table.capacity} BETWEEN 1 AND 1000`),
+  check('rooms_amenities_valid', sql`${table.amenities} <@ ARRAY['display','whiteboard','video_conferencing','wifi','accessible']::text[] AND array_position(${table.amenities}, NULL) IS NULL AND cardinality(${table.amenities}) <= 5`),
+  check('rooms_version_positive', sql`${table.version} > 0`),
+])
 
 export const bookings = pgTable(
   'bookings',
@@ -84,14 +97,45 @@ export const bookings = pgTable(
     title: text('title'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     canceledAt: timestamp('canceled_at', { withTimezone: true }),
+    roomNameSnapshot: text('room_name_snapshot').notNull(),
+    roomLocationSnapshot: text('room_location_snapshot'),
+    version: integer('version').default(1).notNull(),
   },
   (table) => [
     check(
       'bookings_valid_duration',
       sql`${table.endsAt} - ${table.startsAt} IN (INTERVAL '30 minutes', INTERVAL '60 minutes', INTERVAL '90 minutes')`,
     ),
+    check('bookings_version_positive', sql`${table.version} > 0`),
   ],
 )
+
+export const bookingEvents = pgTable('booking_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  bookingId: uuid('booking_id').notNull().references(() => bookings.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  type: text('type').notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  actorId: uuid('actor_id'),
+  actorKind: text('actor_kind').notNull(),
+  previousRoomId: text('previous_room_id'),
+  previousRoomName: text('previous_room_name'),
+  previousRoomLocation: text('previous_room_location'),
+  previousStartsAt: timestamp('previous_starts_at', { withTimezone: true }),
+  previousEndsAt: timestamp('previous_ends_at', { withTimezone: true }),
+  roomId: text('room_id').notNull(),
+  roomName: text('room_name').notNull(),
+  roomLocation: text('room_location'),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+  canceledByAdministration: boolean('canceled_by_administration').default(false).notNull(),
+}, table => [
+  unique('booking_events_version_unique').on(table.bookingId, table.version),
+  unique('booking_events_notification_ref_unique').on(table.id, table.bookingId, table.type),
+  check('booking_events_version_positive', sql`${table.version} > 0`),
+  check('booking_events_type_valid', sql`${table.type} IN ('BOOKING_CONFIRMED','BOOKING_CANCELED','BOOKING_RESCHEDULED')`),
+  check('booking_events_actor_valid', sql`${table.actorKind} IN ('legacy','employee','administrator')`),
+])
 
 export const notifications = pgTable(
   'notifications',
@@ -99,14 +143,47 @@ export const notifications = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     bookingId: uuid('booking_id').notNull().references(() => bookings.id, { onDelete: 'cascade' }),
     eventType: text('event_type').notNull(),
+    eventId: uuid('event_id').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
     readAt: timestamp('read_at', { withTimezone: true }),
   },
   (table) => [
-    unique('notifications_booking_event_unique').on(table.bookingId, table.eventType),
-    check('notifications_valid_event', sql`${table.eventType} IN ('BOOKING_CONFIRMED', 'BOOKING_CANCELED')`),
+    unique('notifications_event_unique').on(table.eventId),
+    foreignKey({ name: 'notifications_event_ref_fk', columns: [table.eventId, table.bookingId, table.eventType],
+      foreignColumns: [bookingEvents.id, bookingEvents.bookingId, bookingEvents.type] }).onDelete('cascade'),
+    check('notifications_valid_event', sql`${table.eventType} IN ('BOOKING_CONFIRMED', 'BOOKING_CANCELED', 'BOOKING_RESCHEDULED')`),
   ],
 )
+
+export const domainCommands = pgTable('domain_commands', {
+  actorId: uuid('actor_id').notNull(),
+  operationId: uuid('operation_id').notNull(),
+  action: text('action').notNull(),
+  targetId: text('target_id'),
+  fingerprint: text('fingerprint').notNull(),
+  receipt: jsonb('receipt').$type<Record<string, unknown>>(),
+  createdAt: timestamp('created_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+}, table => [unique('domain_commands_actor_operation_unique').on(table.actorId, table.operationId)])
+
+export const domainAudit = pgTable('domain_audit', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  actorId: uuid('actor_id').notNull(),
+  operationId: uuid('operation_id').notNull(),
+  targetKind: text('target_kind').notNull(),
+  targetId: text('target_id').notNull(),
+  bookingOwnerId: uuid('booking_owner_id'),
+  action: text('action').notNull(),
+  reason: text('reason'),
+  before: jsonb('before').$type<Record<string, unknown>>(),
+  after: jsonb('after').$type<Record<string, unknown>>(),
+  affectedCount: integer('affected_count'),
+  createdAt: timestamp('created_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+}, table => [
+  unique('domain_audit_actor_operation_unique').on(table.actorId, table.operationId),
+  index('domain_audit_created_idx').on(table.createdAt, table.id),
+  check('domain_audit_target_kind_valid', sql`${table.targetKind} IN ('room','schedule','booking')`),
+  check('domain_audit_affected_count_valid', sql`${table.affectedCount} >= 0`),
+])
 
 export const appSessions = pgTable('app_sessions', {
   sid: varchar('sid').primaryKey(),

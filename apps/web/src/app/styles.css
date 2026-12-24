@@ -689,3 +689,33 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; min-height: 100dvh;
   .workspace .admin-info dd { margin-bottom: 6px; }
   .workspace .admin-detail-card { padding: 14px; }
 }
+
+/* Altiplano meeting room administration */
+.workspace .room-admin-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.workspace .admin-amenities { grid-column: 1 / -1; min-width: 0; margin: 0; border: 0; padding: 7px 0 0; }
+.workspace .admin-amenities > legend { padding: 0; font-size: 12px; font-weight: 650; }
+.workspace .admin-amenities > div { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.workspace .admin-amenities .admin-check { display: inline-flex; gap: 6px; align-items: center; font-weight: 500; }
+.workspace .room-amenity-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.workspace .room-admin-table th:first-child { width: 28%; }
+.workspace .room-admin-table th:nth-child(2) { width: 13%; }
+.workspace .room-admin-table th:nth-child(3) { width: 35%; }
+.workspace .room-admin-table th:nth-child(4) { width: 12%; }
+.workspace .room-admin-table th:nth-child(5) { width: 12%; }
+.workspace .admin-impact { display: grid; gap: 10px; }
+.workspace .admin-impact ul { padding: 0; margin: 0; list-style: none; display: grid; gap: 5px; }
+.workspace .admin-impact li { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; background: var(--base); border-radius: 7px; font-size: 13px; }
+.workspace .admin-impact .admin-notice { display: block; }
+@container (max-width: 740px) {
+  .workspace .room-admin-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace .room-admin-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .workspace .room-admin-table, .workspace .room-admin-table tbody { display: block; }
+  .workspace .room-admin-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 13px; border-top: 1px solid var(--line); }
+  .workspace .room-admin-table td { display: block; min-width: 0; border: 0; padding: 0; }
+  .workspace .room-admin-table td:first-child, .workspace .room-admin-table td:nth-child(3), .workspace .room-admin-table td:last-child { grid-column: 1 / -1; text-align: left; }
+  .workspace .room-admin-table td:nth-child(2) { grid-row: 2; grid-column: 1; }
+  .workspace .room-admin-table td:nth-child(4) { grid-row: 2; grid-column: 2; }
+  .workspace .room-admin-table .admin-mobile-label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 5px; }
+  .workspace .room-admin-table .admin-row-action { width: 100%; }
+}
+@container (max-width: 380px) { .workspace .room-admin-filters { grid-template-columns: minmax(0, 1fr); } }

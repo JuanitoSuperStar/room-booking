@@ -112,9 +112,14 @@ jobs:
             -U room_booking -d room_booking <<'SQL'
           SELECT count(*) FROM employees e JOIN bookings b ON b.employee_id = e.id
           JOIN notifications n ON n.booking_id = b.id
+          JOIN booking_events ev ON ev.id = n.event_id AND ev.booking_id = b.id AND ev.type = n.event_type
+          JOIN rooms r ON r.id = b.room_id
           WHERE e.id = '00000000-0000-4000-8000-000000000006' AND e.oidc_subject = :'subject'
             AND e.oidc_issuer = 'http://localhost:8080/realms/room-booking'
-            AND b.title = 'Existing booking' AND n.read_at = '2026-01-01 00:00:00+00';
+            AND b.title = 'Existing booking' AND n.read_at = '2026-01-01 00:00:00+00'
+            AND b.room_name_snapshot = 'Andes' AND b.version = 1
+            AND ev.room_name = 'Andes' AND ev.actor_kind = 'legacy' AND ev.starts_at = b.starts_at AND ev.ends_at = b.ends_at
+            AND r.active AND r.version = 1 AND r.location IS NULL AND r.capacity IS NULL AND r.amenities = ARRAY[]::text[];
           SELECT count(*) FROM app_sessions WHERE sid = 'legacy-session-fixture';
           SELECT count(*) FROM oidc_login_attempts WHERE state = 'legacy-attempt-fixture';
           SQL

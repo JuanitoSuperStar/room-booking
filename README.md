@@ -49,6 +49,8 @@ For administrator access, sign out and sign in as `office-admin`. Complete the K
 
 Password setup and reset use time-limited Keycloak action emails. In development, view the messages in [Mailpit](http://localhost:8025). The interface reports whether the email was requested, failed or has an uncertain outcome. For an unconfirmed mutation, use **Check status** and, when offered, **Retry same request** with the original operation reference. The [administrator access endpoint](http://localhost:3000/api/admin/access) returns the verified role and permissions. An employee receives HTTP 403. See the [user directory API contract](docs/api/user-management.md) for endpoints, response schemas and recovery behavior.
 
+Open **Administration / Rooms** as an administrator to add a room, update its location, capacity and amenities, or activate it. To deactivate a room, enter a reason, preview affected reservations and confirm the change. Existing reservations retain their original room name and time. Employees can search active rooms by name or location and filter by minimum capacity and amenities in **Availability**. The three demo rooms start with unknown metadata. See the [room administration contract](docs/api/room-management.md).
+
 The agenda retains the selected room and date in the URL when you refresh or share its link. Bookings belong to the authenticated employee and cannot overlap in the same room.
 
 ### Local Keycloak

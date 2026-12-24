@@ -11,7 +11,7 @@ const pool = new pg.Pool({ connectionString })
 after(() => pool.end())
 
 test('the demo seed leaves the three configured rooms', async () => {
-  const { rows } = await pool.query('SELECT id, name FROM rooms ORDER BY id')
+  const { rows } = await pool.query("SELECT id, name FROM rooms WHERE id IN ('room-andes','room-sajama','room-tunari') ORDER BY id")
   assert.deepEqual(rows, [
     { id: 'room-andes', name: 'Andes' },
     { id: 'room-sajama', name: 'Sajama' },
@@ -56,6 +56,7 @@ async function createBookingFixtures(t) {
   t.after(async () => {
     await pool.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
     await pool.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
+    await pool.query("DELETE FROM app_sessions WHERE sess->>'employeeId' IN ($1, $2)", [employeeId, otherEmployeeId])
     await pool.query('DELETE FROM employees WHERE id IN ($1, $2)', [employeeId, otherEmployeeId])
   })
 
@@ -68,7 +69,15 @@ async function createBookingFixtures(t) {
     "INSERT INTO rooms (id, name) VALUES ($1, 'Test room'), ($2, 'Other test room')",
     [roomId, otherRoomId],
   )
-  return { employeeId, otherEmployeeId, roomId, otherRoomId }
+  async function session(id) {
+    const actor = { employeeId: id, sessionId: randomUUID(), generation: 0, role: 'employee',
+      expiresAt: Date.now() + 3600000, issuer: 'https://identity.example.test/realms/room-booking', subject: id }
+    await pool.query("UPDATE employees SET access_role='employee' WHERE id=$1", [id])
+    await pool.query("INSERT INTO app_sessions(sid,sess,expire) VALUES($1,$2,clock_timestamp()+interval '1 hour')",
+      [actor.sessionId, { ...actor, verified: true, roles: ['employee'] }])
+    return actor
+  }
+  return { employeeId, otherEmployeeId, roomId, otherRoomId, actor: await session(employeeId), otherActor: await session(otherEmployeeId) }
 }
 
 function insertBooking(client, roomId, employeeId, start, end) {
@@ -95,7 +104,7 @@ async function waitForBlockingTransaction(transaction, waitingPid) {
 }
 
 test('concurrent overlapping inserts persist only one booking', async (t) => {
-  const { employeeId, otherEmployeeId, roomId } = await createBookingFixtures(t)
+  const { employeeId, otherEmployeeId, roomId, actor, otherActor } = await createBookingFixtures(t)
   const first = new pg.Client({ connectionString, statement_timeout: 10_000 })
   const second = new pg.Client({ connectionString, statement_timeout: 10_000 })
 
@@ -148,7 +157,7 @@ test('bookings can be adjacent, overlap in separate rooms, and reuse a canceled 
 })
 
 test('cancellation checks the clock after obtaining the owner’s row lock', async t => {
-  const { employeeId, otherEmployeeId, roomId } = await createBookingFixtures(t)
+  const { employeeId, otherEmployeeId, roomId, actor, otherActor } = await createBookingFixtures(t)
   const { rows: [{ id }] } = await pool.query(`
     WITH boundary AS (SELECT clock_timestamp() + interval '2 seconds' AS start_at)
     INSERT INTO bookings (room_id, employee_id, starts_at, ends_at)
@@ -164,7 +173,7 @@ test('cancellation checks the clock after obtaining the owner’s row lock', asy
     await locker.query('BEGIN')
     await locker.query('SELECT id FROM bookings WHERE id = $1 FOR UPDATE', [id])
     assert.equal((await locker.query('SELECT starts_at > clock_timestamp() AS future FROM bookings WHERE id = $1', [id])).rows[0].future, true)
-    const waiting = canceller.query('SELECT public.cancel_employee_booking($1,$2) AS outcome', [employeeId, id])
+    const waiting = canceller.query('SELECT public.cancel_employee_booking($1,$2) AS outcome', [actor, id])
     // The cancellation must wait for the row before the clock reaches its start.
     await waitForBlockingTransaction(locker, pid)
     await locker.query(`
@@ -175,14 +184,14 @@ test('cancellation checks the clock after obtaining the owner’s row lock', asy
     assert.deepEqual((await waiting).rows, [{ outcome: 'started' }])
     assert.equal((await pool.query('SELECT canceled_at FROM bookings WHERE id = $1', [id])).rows[0].canceled_at, null)
     assert.deepEqual((await pool.query('SELECT event_type FROM notifications WHERE booking_id = $1', [id])).rows, [{ event_type: 'BOOKING_CONFIRMED' }])
-    assert.deepEqual((await pool.query('SELECT public.cancel_employee_booking($1,$2) AS outcome', [otherEmployeeId, id])).rows, [{ outcome: 'not_found' }])
+    assert.deepEqual((await pool.query('SELECT public.cancel_employee_booking($1,$2) AS outcome', [otherActor, id])).rows, [{ outcome: 'not_found' }])
   } finally {
     await Promise.all([locker.end(), canceller.end()])
   }
 })
 
 test('notification events are transactional, unique and removed with their booking', async t => {
-  const { employeeId, otherEmployeeId, roomId } = await createBookingFixtures(t)
+  const { employeeId, otherEmployeeId, roomId, actor, otherActor } = await createBookingFixtures(t)
   const events = id => pool.query('SELECT event_type, read_at FROM notifications WHERE booking_id = $1 ORDER BY event_type', [id])
   const client = await pool.connect()
   try {
@@ -196,14 +205,16 @@ test('notification events are transactional, unique and removed with their booki
     const { rows: [other] } = await insertBooking(pool, roomId, otherEmployeeId, '11:00', '11:30')
     assert.deepEqual((await events(booking.id)).rows, [{ event_type: 'BOOKING_CONFIRMED', read_at: null }])
     await client.query('BEGIN')
-    await client.query('SELECT public.cancel_employee_booking($1,$2)', [employeeId, booking.id])
+    await client.query('SELECT public.cancel_employee_booking($1,$2)', [actor, booking.id])
     assert.equal((await client.query('SELECT count(*)::int AS count FROM notifications WHERE booking_id = $1', [booking.id])).rows[0].count, 2)
     await client.query('ROLLBACK')
     assert.equal((await events(booking.id)).rowCount, 1)
 
-    await pool.query('SELECT public.cancel_employee_booking($1,$2)', [employeeId, booking.id])
-    await pool.query('SELECT public.cancel_employee_booking($1,$2)', [employeeId, booking.id])
+    await pool.query('SELECT public.cancel_employee_booking($1,$2)', [actor, booking.id])
+    await pool.query('SELECT public.cancel_employee_booking($1,$2)', [actor, booking.id])
     assert.deepEqual((await events(booking.id)).rows.map(row => row.event_type), ['BOOKING_CANCELED', 'BOOKING_CONFIRMED'])
+    await assert.rejects(pool.query("UPDATE notifications SET booking_id=$2 WHERE booking_id=$1 AND event_type='BOOKING_CONFIRMED'",
+      [booking.id, other.id]), { code: '23503', constraint: 'notifications_event_ref_fk' })
     await pool.query('SELECT public.read_all_employee_notifications($1)', [employeeId])
     assert.ok((await events(booking.id)).rows.every(row => row.read_at instanceof Date))
     assert.deepEqual((await events(other.id)).rows, [{ event_type: 'BOOKING_CONFIRMED', read_at: null }])

@@ -32,7 +32,7 @@ after(() => dom.window.close())
 const rooms = [{ id: 'room-andes', name: 'Andes' }, { id: 'room-sajama', name: 'Sajama' }, { id: 'room-tunari', name: 'Tunari' }]
 const employeeId = 'a1b2c3d4-9876-4321-8765-123456789abc'
 const employee = { employeeId, displayName: 'Camila Rojas', roles: ['employee'], permissions: [] }
-const administrator = { ...employee, displayName: 'Office administrator', roles: ['employee', 'administrator'], permissions: ['users:read', 'users:manage'] }
+const administrator = { ...employee, displayName: 'Office administrator', roles: ['employee', 'administrator'], permissions: ['users:read', 'users:manage', 'rooms:read', 'rooms:manage'] }
 
 function availability(roomId: string, date: string, closed = false): Availability {
   const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
@@ -70,7 +70,7 @@ function mockApi(options: ApiOptions = {}) {
       return status === 200 ? Response.json(options.identity?.() ?? employee) : new Response(null, { status })
     }
     if (url.pathname === '/api/bookings') return Response.json([])
-    if (url.pathname === '/api/admin/users') return Response.json({ items: [], page: Number(url.searchParams.get('page')), pageSize: Number(url.searchParams.get('pageSize')), total: 0 })
+    if (url.pathname === '/api/admin/users' || url.pathname === '/api/admin/rooms') return Response.json({ items: [], page: Number(url.searchParams.get('page')), pageSize: Number(url.searchParams.get('pageSize')), total: 0 })
     if (url.pathname === '/api/rooms') {
       await options.delay
       return Response.json(options.rooms?.() ?? rooms)
@@ -214,6 +214,22 @@ test('session retry and safe same-origin return path', async () => {
   rememberReturnPath('/admin/users?q=personal%40example.test')
   assert.equal(readReturnPath(), '/admin/users')
   assert.equal(window.sessionStorage.getItem('room-booking:return-path'), '/admin/users')
+  rememberReturnPath('/ADMIN/Rooms/?q=private')
+  assert.equal(readReturnPath(), '/admin/rooms')
+})
+
+test('rooms navigation and direct links require administrator access', async () => {
+  const requests: string[] = []
+  mockApi({ identity: () => employee, requests })
+  const page = render(<MemoryRouter initialEntries={['/admin/rooms/']}><App /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Access denied' })
+  assert.equal(screen.queryByRole('link', { name: 'Rooms' }), null)
+  assert.ok(!requests.some(path => path.startsWith('/api/admin/rooms')))
+  page.unmount()
+  mockApi({ identity: () => administrator })
+  render(<MemoryRouter initialEntries={['/ADMIN/Rooms']}><App /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Room directory' })
+  assert.ok(screen.getByRole('link', { name: 'Rooms' }))
 })
 
 test('administrators retain the employee workspace and can open their protected administration entry', async () => {
@@ -294,7 +310,7 @@ test('malformed or inconsistent session claims fail closed and the user can retr
   const invalid = [
     { ...administrator, roles: ['employee', 'administrator', 'other'] },
     { ...administrator, permissions: ['users:manage'] },
-    { ...employee, permissions: ['users:read', 'users:manage'] },
+    { ...employee, permissions: ['users:read', 'users:manage', 'rooms:read', 'rooms:manage'] },
     { ...administrator, displayName: '' },
   ]
   for (const candidate of invalid) {
