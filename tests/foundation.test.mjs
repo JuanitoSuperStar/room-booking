@@ -213,6 +213,11 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.ok(operation.responses[200].content['application/json'].example)
       assert.equal((await fetch(base + path.replace('{bookingId}', 'bad'))).status, 401)
     }
+    const reschedule = contract.paths['/api/bookings/{bookingId}/reschedule'].put
+    assert.deepEqual(Object.keys(reschedule.responses), ['200', '400', '401', '403', '404', '409', '503'])
+    assert.ok(reschedule.parameters.some(param => param.name === 'Idempotency-Key' && param.required))
+    assert.equal(reschedule.requestBody.content['application/json'].examples.move.value.version, 1)
+    assert.ok(reschedule.responses['409'].content['application/json'].examples.STALE_BOOKING)
     const listBookings = contract.paths['/api/bookings'].get
     const cancelBooking = contract.paths['/api/bookings/{bookingId}'].delete
     assert.deepEqual(Object.keys(listBookings.responses), ['200', '400', '401', '503'])

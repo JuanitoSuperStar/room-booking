@@ -1,3 +1,4 @@
+import type { SchemaObject } from '@nestjs/swagger'
 import { applyDecorators } from '@nestjs/common'
 import {
   ApiBadRequestResponse, ApiForbiddenResponse, ApiHeader, ApiNoContentResponse,
@@ -11,6 +12,7 @@ const example = {
   type: 'BOOKING_CONFIRMED',
   createdAt: '2026-12-20T20:00:00.000Z',
   readAt: null,
+  roomId: 'room-andes', roomLocation: null,
   roomName: 'Andes',
   date: '2027-01-04',
   startTime: '10:00',
@@ -19,13 +21,23 @@ const example = {
 const itemProperties = {
   id: { type: 'string', format: 'uuid' },
   bookingId: { type: 'string', format: 'uuid' },
-  type: { type: 'string', enum: ['BOOKING_CONFIRMED', 'BOOKING_CANCELED'] },
+  type: { type: 'string', enum: ['BOOKING_CONFIRMED', 'BOOKING_CANCELED', 'BOOKING_RESCHEDULED'] },
   createdAt: { type: 'string', format: 'date-time' },
   readAt: { type: 'string', format: 'date-time', nullable: true },
+  roomId: { type: 'string' }, roomLocation: { type: 'string', nullable: true },
   roomName: { type: 'string' },
   date: { type: 'string', format: 'date' },
   startTime: { type: 'string', pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$' },
   endTime: { type: 'string', pattern: '^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$' },
+}
+
+const previous = { roomId: 'room-sajama', roomName: 'Sajama', roomLocation: 'Floor 1', date: '2027-01-04', startTime: '08:00', endTime: '09:00' }
+const previousProperties = { roomId: itemProperties.roomId, roomName: itemProperties.roomName, roomLocation: itemProperties.roomLocation,
+  date: itemProperties.date, startTime: itemProperties.startTime, endTime: itemProperties.endTime }
+
+function notificationItem(type: string, extra: Record<string, SchemaObject> = {}): SchemaObject {
+  const properties = { ...itemProperties, type: { type: 'string', enum: [type] }, ...extra }
+  return { type: 'object', required: Object.keys(properties), properties, additionalProperties: false }
 }
 
 function errorResponse(code: NotificationErrorCode, description: string) {
@@ -73,7 +85,13 @@ export function ApiListNotifications() {
             properties: {
               items: {
                 type: 'array',
-                items: { type: 'object', required: Object.keys(itemProperties), properties: itemProperties },
+                items: { oneOf: [
+                  notificationItem('BOOKING_CONFIRMED'),
+                  notificationItem('BOOKING_CANCELED', { canceledByAdministration: { type: 'boolean' } }),
+                  notificationItem('BOOKING_RESCHEDULED', {
+                    previous: { type: 'object', required: Object.keys(previousProperties), properties: previousProperties, additionalProperties: false },
+                  }),
+                ] },
               },
               unreadCount: { type: 'integer', minimum: 0 },
             },
@@ -81,6 +99,8 @@ export function ApiListNotifications() {
           examples: {
             unread: { summary: 'One unread confirmation', value: { items: [example], unreadCount: 1 } },
             read: { summary: 'Previously read confirmation', value: { items: [{ ...example, readAt: '2026-12-20T20:05:00.000Z' }], unreadCount: 0 } },
+            moved: { summary: 'Rescheduled booking', value: { items: [{ ...example, type: 'BOOKING_RESCHEDULED', previous }], unreadCount: 1 } },
+            canceled: { summary: 'Canceled booking', value: { items: [{ ...example, type: 'BOOKING_CANCELED', canceledByAdministration: false }], unreadCount: 1 } },
             empty: { summary: 'Empty inbox', value: { items: [], unreadCount: 0 } },
           },
         },

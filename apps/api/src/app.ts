@@ -46,7 +46,8 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
         try { decodeURIComponent(req.originalUrl.split('?').slice(1).join('?')) }
         catch { req.roomBookingInvalidAdminInput = true }
       }
-      if ((req.method === 'DELETE' || req.method === 'GET' || req.method === 'HEAD') && /^\/[^/]+\/?$/.test(req.path)) {
+      const move = req.method === 'PUT' && /^\/[^/]+\/reschedule\/?$/i.test(req.path)
+      if (move || (req.method === 'DELETE' || req.method === 'GET' || req.method === 'HEAD') && /^\/[^/]+\/?$/.test(req.path)) {
         try {
           decodeURIComponent(req.path)
         } catch {
@@ -116,7 +117,8 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
       const read = ['GET', 'HEAD'].includes(req.method) && /^\/(?:history\/rooms|[^/]+)?\/?$/i.test(req.path)
       const collection = req.method === 'POST' && req.path === '/'
       const cancellation = req.method === 'DELETE' && /^\/[^/]+\/?$/.test(req.path)
-      if ((read || collection || cancellation) && typeof status === 'number' && status >= 400 && status < 500) {
+      const move = req.method === 'PUT' && /^\/[^/]+\/reschedule\/?$/i.test(req.path)
+      if ((read || collection || cancellation || move) && typeof status === 'number' && status >= 400 && status < 500) {
         req.roomBookingInvalidAdminInput = true
         req.body = undefined
         next()

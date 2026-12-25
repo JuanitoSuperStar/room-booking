@@ -10,6 +10,9 @@ const bookingErrors = {
   ROOM_INACTIVE: { status: 409, message: 'This room no longer accepts reservations.' },
   TEMPORARILY_UNAVAILABLE: { status: 503, message: 'The booking operation could not be confirmed.' },
   BOOKING_NOT_FOUND: { status: 404, message: 'Booking not found.' },
+  STALE_BOOKING: { status: 409, message: 'The record has changed. Reload and confirm again.' },
+  ACTION_UNAVAILABLE: { status: 409, message: 'This action is unavailable for the current record.' },
+  IDEMPOTENCY_CONFLICT: { status: 409, message: 'The operation key was used for a different request.' },
   BOOKING_STARTED: { status: 409, message: 'This booking has already started and cannot be canceled.' },
   BOOKING_CONFLICT: { status: 409, message: 'This room is already booked for the selected time.' },
 } as const

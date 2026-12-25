@@ -1,4 +1,6 @@
-import { HttpException, Injectable, type OnApplicationShutdown } from '@nestjs/common'
+import { createHmac } from 'node:crypto'
+import { AUTH_CONFIG, type AuthConfig } from '../auth/auth-config'
+import { Inject, HttpException, Injectable, type OnApplicationShutdown } from '@nestjs/common'
 import { Pool } from 'pg'
 import { withActorTransaction, type SessionActor } from '../auth/session-state'
 import { OFFICE_TIME_ZONE } from '../rooms/availability'
@@ -13,6 +15,7 @@ function databaseError(error: unknown, code: string, constraint?: string) {
 function domainFailure(error: unknown): BookingErrorCode | undefined {
   if (databaseError(error, 'P0001') && error instanceof Error) {
     switch (error.message) {
+      case 'STALE_BOOKING': case 'BOOKING_STARTED': case 'BOOKING_NOT_FOUND': case 'ACTION_UNAVAILABLE': case 'IDEMPOTENCY_CONFLICT':
       case 'INVALID_BOOKING': case 'ROOM_NOT_FOUND': case 'ROOM_CLOSED': case 'ROOM_INACTIVE': case 'AUTHENTICATION_REQUIRED':
         return error.message
     }
@@ -25,6 +28,12 @@ function domainFailure(error: unknown): BookingErrorCode | undefined {
 @Injectable()
 export class BookingsRepository implements OnApplicationShutdown {
   private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 })
+
+  private readonly rescheduleKey: Buffer
+
+  constructor(@Inject(AUTH_CONFIG) config: AuthConfig) {
+    this.rescheduleKey = createHmac('sha256', config.sessionSecret).update('room-booking:reschedule:v1').digest()
+  }
 
   private async transaction<T>(run: () => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
@@ -86,6 +95,12 @@ export class BookingsRepository implements OnApplicationShutdown {
 
   detail(actor: SessionActor, id: string) {
     return this.read(actor, 'SELECT public.employee_booking_detail($1,$2) AS data', [id])
+  }
+
+  reschedule(actor: SessionActor, key: string, id: string, change: ReturnType<typeof import('./booking').parseReschedule>) {
+    const fingerprint = createHmac('sha256', this.rescheduleKey).update(JSON.stringify([id, change])).digest('hex')
+    return this.read(actor, 'SELECT public.reschedule_employee_booking($1,$2,$3,$4,$5,$6,$7,$8,$9) AS data',
+      [key, fingerprint, id, change.version, change.roomId, change.date, change.startTime, change.durationMinutes])
   }
 
   async cancel(actor: SessionActor, bookingId: string): Promise<void> {
