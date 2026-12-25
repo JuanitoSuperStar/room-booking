@@ -1,4 +1,4 @@
-import { Bell, CalendarCheck, CalendarX, RefreshCw } from 'lucide-react'
+import { Bell, CalendarCheck, CalendarClock, CalendarX, RefreshCw } from 'lucide-react'
 import { useRef } from 'react'
 import { bookingDateLabel } from '../bookings/booking'
 import { notificationTitle, type Notification } from './notifications'
@@ -14,7 +14,7 @@ function NotificationRow({ item, busy, onRead }: {
   busy: boolean
   onRead: () => void
 }) {
-  const Icon = item.type === 'BOOKING_CONFIRMED' ? CalendarCheck : CalendarX
+  const Icon = item.type === 'BOOKING_CONFIRMED' ? CalendarCheck : item.type === 'BOOKING_RESCHEDULED' ? CalendarClock : CalendarX
   const title = notificationTitle(item)
   const details = `${item.roomName} · ${bookingDateLabel(item.date)} · ${item.startTime}–${item.endTime}`
   return (
@@ -22,7 +22,8 @@ function NotificationRow({ item, busy, onRead }: {
       <span className="notification-icon" data-type={item.type}><Icon aria-hidden="true" /></span>
       <div className="notification-copy">
         <h3>{title}</h3>
-        <p>{details}</p>
+        {item.previous && <p>Previous · {item.previous.roomName} · {bookingDateLabel(item.previous.date)} · {item.previous.startTime}–{item.previous.endTime}</p>}
+        <p>{item.previous && 'New · '}{details}</p>
         <div className="notification-meta">
           <span className="notification-state">{item.readAt === null ? 'Unread' : 'Read'}</span>
           <time dateTime={item.createdAt}>{eventDate.format(new Date(item.createdAt))}</time>

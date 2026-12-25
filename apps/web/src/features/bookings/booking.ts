@@ -53,6 +53,16 @@ export async function createBooking(booking: BookingRequest, signal: AbortSignal
   return bookingFailure(response, 'Unable to confirm the booking.')
 }
 
+export async function rescheduleBooking(id: string, body: Omit<BookingRequest, 'title'> & { version: number }, key: string, signal: AbortSignal) {
+  const response = await fetch('/api/bookings/' + encodeURIComponent(id) + '/reschedule', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(body), signal, cache: 'no-store',
+  })
+  if (response.status !== 200) return bookingFailure(response, 'Unable to confirm the change.')
+  const result = await response.json()
+  if (result.id !== id || result.version !== body.version + 1) throw new Error('Unconfirmed reservation change.')
+}
+
 export async function cancelBooking(bookingId: string, signal: AbortSignal): Promise<void> {
   const response = await fetch(`/api/bookings/${encodeURIComponent(bookingId)}`, {
     method: 'DELETE',

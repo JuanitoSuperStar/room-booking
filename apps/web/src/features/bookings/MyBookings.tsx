@@ -40,6 +40,13 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
     }, { replace: true })
   }
 
+  function onRescheduled() {
+    closeDetails()
+    refresh()
+    notify({ tone: 'success', message: 'Booking rescheduled.' })
+    onBookingChanged?.()
+  }
+
   function onCanceled(booking: UpcomingBooking) {
     remove(booking.id)
     setCanceled(booking)
@@ -72,7 +79,7 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
           <button type="button" className="quiet" aria-pressed={!history} onClick={() => setHistory(false)}>Upcoming</button>
           <button type="button" className="quiet" aria-pressed={history} onClick={() => setHistory(true)}>History</button>
         </nav>
-        {history ? <BookingHistory onSessionExpired={onSessionExpired} onCanceled={onCanceled}
+        {history ? <BookingHistory onSessionExpired={onSessionExpired} onRescheduled={onRescheduled} onCanceled={onCanceled}
           onChanged={() => { refresh(); onBookingChanged?.() }} /> :
         <section className="booking-panel" aria-labelledby="upcoming-heading">
           <div className="section-heading">
@@ -114,7 +121,7 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
           )}
         </section>}
       </div>
-      {!history && details && <BookingDetailsDialog key={details.id} booking={details} upcoming={!!selectedBooking} checking={loading} failed={failed} onClose={closeDetails} onCanceled={onCanceled} onRefresh={() => { refresh(); onBookingChanged?.() }} onSessionExpired={onSessionExpired} fallbackFocusRef={heading} />}
+      {!history && details && <BookingDetailsDialog key={details.id} booking={details} upcoming={!!selectedBooking} checking={loading} failed={failed} onClose={closeDetails} onRescheduled={onRescheduled} onCanceled={onCanceled} onRefresh={() => { refresh(); onBookingChanged?.() }} onSessionExpired={onSessionExpired} fallbackFocusRef={heading} />}
     </main>
   )
 }
