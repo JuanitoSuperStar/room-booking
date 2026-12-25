@@ -60,7 +60,7 @@ console.log(result.status, await result.json())
 
 The token expires after five minutes. It binds actor, room, version, reason and the affected booking IDs/revisions through a signed digest. The server recomputes impact under the same room lock used by booking creation and cancellation. An expired token or a changed reservation set requires a fresh preview. HTTP 200 returns the updated room. Reactivate with `{"version":6,"active":true,"reason":"Renovation complete"}` and a new key, omitting the token. Both changes require a non-sensitive reason of 5–200 characters.
 
-Inactive rooms disappear from the employee catalog and availability. Existing bookings retain their times, original names and notification history. Future reservations are still cancellable. Reactivation restores the room's availability subject to occupancy. The current weekly hours remain Monday–Friday, 08:00–18:00.
+Inactive rooms disappear from the employee catalog and availability. Existing bookings retain their times, original names and notification history. Future reservations are still cancellable. Reactivation restores the room's availability subject to occupancy. The [room schedule](room-schedules.md) controls effective hours after reactivation.
 
 ## Errors and retries
 

@@ -13,13 +13,20 @@ export type Room = {
   capacity?: number | null
   amenities?: RoomAmenity[]
 }
-export type Slot = { startTime: string; endTime: string; status: 'available' | 'occupied' | 'past' }
+export type Slot = { startTime: string; endTime: string; status: 'available' | 'occupied' | 'past' | 'closed' }
+export type OpeningWindow = { startTime: string; endTime: string }
 export type Availability = {
   roomId: string
   date: string
   timeZone: 'America/La_Paz'
-  openingHours: { startTime: string; endTime: string } | null
+  openingHours: OpeningWindow | null
+  openWindows?: OpeningWindow[]
   slots: Slot[]
+}
+
+export function effectiveWindows(schedule: Availability) {
+  // Older availability responses supplied a single continuous interval.
+  return schedule.openWindows ?? (schedule.openingHours ? [schedule.openingHours] : [])
 }
 
 export class SessionExpired extends Error {}

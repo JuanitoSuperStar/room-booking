@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, foreignKey, index, integer, json, jsonb, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
+import { boolean, check, date, primaryKey, foreignKey, index, integer, json, jsonb, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
 
 export const employees = pgTable(
   'employees',
@@ -84,6 +84,34 @@ export const rooms = pgTable('rooms', {
   check('rooms_capacity_valid', sql`${table.capacity} BETWEEN 1 AND 1000`),
   check('rooms_amenities_valid', sql`${table.amenities} <@ ARRAY['display','whiteboard','video_conferencing','wifi','accessible']::text[] AND array_position(${table.amenities}, NULL) IS NULL AND cardinality(${table.amenities}) <= 5`),
   check('rooms_version_positive', sql`${table.version} > 0`),
+])
+
+const scheduleColumns = () => ({
+  roomId: text('room_id').notNull().references(() => rooms.id, { onDelete: 'cascade' }),
+  startMinute: integer('start_minute').notNull(),
+  endMinute: integer('end_minute').notNull(),
+})
+
+export const roomWeeklyWindows = pgTable('room_weekly_windows', {
+  ...scheduleColumns(),
+  weekday: integer('weekday').notNull(),
+}, table => [
+  primaryKey({ columns: [table.roomId, table.weekday, table.startMinute] }),
+  check('weekly_day', sql`${table.weekday} BETWEEN 1 AND 7`),
+  check('weekly_grid', sql`${table.startMinute} >= 0 AND ${table.startMinute} < ${table.endMinute} AND ${table.endMinute} <= 1440 AND ${table.startMinute} % 30 = 0 AND ${table.endMinute} % 30 = 0`),
+])
+
+export const roomClosures = pgTable('room_closures', {
+  ...scheduleColumns(),
+  id: uuid('id').defaultRandom().primaryKey(),
+  date: date('date').notNull(),
+  kind: text('kind').notNull(),
+  reason: text('reason').notNull(),
+}, table => [
+  check('closure_grid', sql`${table.startMinute} >= 0 AND ${table.startMinute} < ${table.endMinute} AND ${table.endMinute} <= 1440 AND ${table.startMinute} % 30 = 0 AND ${table.endMinute} % 30 = 0`),
+  check('closure_kind', sql`${table.kind} IN ('holiday','maintenance','other')`),
+  check('closure_reason', sql`char_length(${table.reason}) BETWEEN 5 AND 200 AND ${table.reason} !~ '[[:cntrl:]]'`),
+  check('closure_date', sql`${table.date} BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'`),
 ])
 
 export const bookings = pgTable(

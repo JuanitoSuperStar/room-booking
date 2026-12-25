@@ -7,6 +7,7 @@ const workspaceRoutes = [
   '/notifications',
   '/admin/users',
   '/admin/rooms',
+  '/admin/rooms/room-andes/schedule',
 ]
 
 export async function verifyWebSurface(base) {

@@ -13,7 +13,7 @@ function databaseError(error: unknown, code: string, constraint?: string) {
 function domainFailure(error: unknown): BookingErrorCode | undefined {
   if (databaseError(error, 'P0001') && error instanceof Error) {
     switch (error.message) {
-      case 'INVALID_BOOKING': case 'ROOM_NOT_FOUND': case 'ROOM_INACTIVE': case 'AUTHENTICATION_REQUIRED':
+      case 'INVALID_BOOKING': case 'ROOM_NOT_FOUND': case 'ROOM_CLOSED': case 'ROOM_INACTIVE': case 'AUTHENTICATION_REQUIRED':
         return error.message
     }
   }
@@ -56,7 +56,9 @@ export class BookingsRepository implements OnApplicationShutdown {
         SELECT id, room_id AS "roomId", room_name AS "roomName",
                to_char(starts_at AT TIME ZONE $2::text, 'YYYY-MM-DD') AS date,
                to_char(starts_at AT TIME ZONE $2::text, 'HH24:MI') AS "startTime",
-               to_char(ends_at AT TIME ZONE $2::text, 'HH24:MI') AS "endTime",
+               CASE WHEN (ends_at AT TIME ZONE $2::text)::date > (starts_at AT TIME ZONE $2::text)::date
+                 AND (ends_at AT TIME ZONE $2::text)::time = time '00:00' THEN '24:00'
+                 ELSE to_char(ends_at AT TIME ZONE $2::text, 'HH24:MI') END AS "endTime",
                (extract(epoch FROM ends_at - starts_at) / 60)::integer AS "durationMinutes",
                title
         FROM public.employee_upcoming_bookings($1::uuid)

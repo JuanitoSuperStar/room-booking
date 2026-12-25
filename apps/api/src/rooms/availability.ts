@@ -1,11 +1,13 @@
 export const OFFICE_TIME_ZONE = 'America/La_Paz'
 export const OPENING_HOURS = { startTime: '08:00', endTime: '18:00' }
-export type Slot = { startTime: string; endTime: string; status: 'available' | 'occupied' | 'past' }
+export type Window = { startTime: string; endTime: string }
+export type Slot = { startTime: string; endTime: string; status: 'available' | 'occupied' | 'past' | 'closed' }
 export type Availability = {
   roomId: string
   date: string
   timeZone: typeof OFFICE_TIME_ZONE
-  openingHours: typeof OPENING_HOURS | null
+  openingHours: Window | null
+  openWindows: Window[]
   slots: Slot[]
 }
 

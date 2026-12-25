@@ -6,6 +6,7 @@ const bookingErrors = {
   IDENTITY_UNAVAILABLE: { status: 503, message: 'Identity verification is unavailable.' },
   INVALID_ORIGIN: { status: 403, message: 'Invalid request origin.' },
   ROOM_NOT_FOUND: { status: 404, message: 'Room not found.' },
+  ROOM_CLOSED: { status: 409, message: 'The room is closed for part or all of the requested time.' },
   ROOM_INACTIVE: { status: 409, message: 'This room no longer accepts reservations.' },
   TEMPORARILY_UNAVAILABLE: { status: 503, message: 'The booking operation could not be confirmed.' },
   BOOKING_NOT_FOUND: { status: 404, message: 'Booking not found.' },

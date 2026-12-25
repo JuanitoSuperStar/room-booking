@@ -51,6 +51,8 @@ Password setup and reset use time-limited Keycloak action emails. In development
 
 Open **Administration / Rooms** as an administrator to add a room, update its location, capacity and amenities, or activate it. To deactivate a room, enter a reason, preview affected reservations and confirm the change. Existing reservations retain their original room name and time. Employees can search active rooms by name or location and filter by minimum capacity and amenities in **Availability**. The three demo rooms start with unknown metadata. See the [room administration contract](docs/api/room-management.md).
 
+Administrators can open **Administration / Rooms / Details / Manage schedule** to set weekly opening windows and date-specific holidays or maintenance. The default week is Monday–Friday, 08:00–18:00 in Bolivia. Preview the affected reservations and confirm each change. Existing bookings remain occupied and cancellable until their start.
+
 The agenda retains the selected room and date in the URL when you refresh or share its link. Bookings belong to the authenticated employee and cannot overlap in the same room.
 
 ### Local Keycloak
@@ -171,6 +173,7 @@ With the Compose stack running and npm dependencies installed, run `node --env-f
 - [V1 acceptance criteria](docs/v1-acceptance-criteria.md)
 - [V1 validation record](docs/v1-validation.md)
 - [Authentication API](docs/api/authentication.md)
+- [Room schedules API](docs/api/room-schedules.md)
 - [Room availability API](docs/api/room-availability.md)
 - [Personal booking history](docs/api/booking-history.md)
 - [Create booking contract](docs/api/create-booking.md)

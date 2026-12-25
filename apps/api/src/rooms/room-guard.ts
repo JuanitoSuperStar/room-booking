@@ -9,7 +9,11 @@ export async function roomAccessError(access: SessionAccess, req: Request, res: 
   if (result === 'invalid') return 'AUTHENTICATION_REQUIRED'
   if (result === 'unavailable') return 'IDENTITY_UNAVAILABLE'
   const read = req.method === 'GET' || req.method === 'HEAD'
-  if (admin && !req.roomBookingProfile?.permissions.includes(read ? 'rooms:read' : 'rooms:manage')) return 'ADMIN_REQUIRED'
+  const path = req.originalUrl.split('?')[0]
+  const schedule = /^\/api\/admin\/rooms\/[^/]+\/(?:schedule|weekly|closures)(?:\/|$)/i.test(path) ||
+    /\/impact\/?$/i.test(path) && req.body?.command !== 'status'
+  const permission = schedule ? (read ? 'schedules:read' : 'schedules:manage') : (read ? 'rooms:read' : 'rooms:manage')
+  if (admin && !req.roomBookingProfile?.permissions.includes(permission)) return 'ADMIN_REQUIRED'
   if (!read && req.get('Origin') !== origin) return 'INVALID_ORIGIN'
 }
 @Injectable()

@@ -1,4 +1,4 @@
-import { calendarDate, OPENING_HOURS } from '../rooms/availability'
+import { calendarDate } from '../rooms/availability'
 import { bookingError } from './booking-errors'
 
 export type CreateBooking = {
@@ -45,8 +45,7 @@ export function parseBooking(body: unknown): CreateBooking {
   }
 
   const start = minutes(startTime)
-  if (day.getUTCDay() === 0 || day.getUTCDay() === 6 ||
-    start < minutes(OPENING_HOURS.startTime) || start + durationMinutes > minutes(OPENING_HOURS.endTime)) {
+  if (start + durationMinutes > 1440 || date === '9999-12-31' && start + durationMinutes === 1440) {
     throw bookingError('INVALID_BOOKING')
   }
 

@@ -21,6 +21,11 @@ const full = '2030-01-08'
 const past = '2020-01-06'
 
 function schedule(roomId: string, date: string): Availability {
+  if (date === '2030-01-13') return { roomId, date, timeZone: 'America/La_Paz',
+    openingHours: { startTime: '11:30', endTime: '13:00' },
+    openWindows: [{ startTime: '11:30', endTime: '12:00' }, { startTime: '12:30', endTime: '13:00' }],
+    slots: [{ startTime: '11:30', endTime: '12:00', status: 'available' }, { startTime: '12:00', endTime: '12:30', status: 'closed' },
+      { startTime: '12:30', endTime: '13:00', status: 'available' }] }
   const closed = date === weekend
   const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
   const slots = Array.from({ length: 20 }, (_, index): Slot => ({
@@ -92,7 +97,7 @@ test('displays ordered weekday slots, next available times and changes room and 
   assert.equal((screen.getByLabelText('Date') as HTMLInputElement).value, full)
   assert.equal(screen.getAllByText('Occupied').length, 20)
   selectDate(weekend)
-  await screen.findByText('Closed on weekends', { selector: '.message' })
+  await screen.findByText('Closed on this date', { selector: '.message' })
   assert.equal(screen.queryAllByRole('listitem').length, 0)
   selectDate(past)
   await screen.findByText('All times have passed', { selector: '.message' })
@@ -225,4 +230,14 @@ test('bounds automatic refresh if the catalog still lists a room with unavailabl
   fireEvent.click(screen.getByRole('radio', { name: /Andes/ }))
   await screen.findByText('19 available times')
   assert.equal(catalogReads, 2)
+})
+
+test('a Sunday split schedule displays both openings and disables the closed slot', async () => {
+  mockApi({})
+  render(<MemoryRouter><ToastProvider><RoomAvailability onSessionExpired={() => assert.fail()} /></ToastProvider></MemoryRouter>)
+  selectDate('2030-01-13')
+  const gap = await screen.findByRole('button', { name: '12:00 Closed' })
+  assert.ok((gap as HTMLButtonElement).disabled)
+  assert.ok(screen.getByText(/11:30–12:00 · 12:30–13:00/))
+  assert.ok(screen.getByRole('button', { name: '12:30 Available' }))
 })

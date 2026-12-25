@@ -1,14 +1,14 @@
 import { CheckCircle, ChevronLeft, ChevronRight, Clock3, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { dateLabel, isCalendarDate, moveDate, officeDate, roomAmenities, type Availability, type RoomAmenity, type Slot } from './availability'
+import { dateLabel, effectiveWindows, isCalendarDate, moveDate, officeDate, roomAmenities, type Availability, type RoomAmenity, type Slot } from './availability'
 import { DayStrip, RoomIcon, nextAvailable } from './RoomVisuals'
 import { useRoomSchedules } from './useRoomSchedules'
 import { BookingDialog } from '../bookings/BookingDialog'
 import type { Booking, BookingTarget } from '../bookings/booking'
 import { useToast } from '../../shared/ui/Toast'
 
-const statusLabels = { available: 'Available', occupied: 'Occupied', past: 'Past' }
+const statusLabels = { available: 'Available', occupied: 'Occupied', past: 'Past', closed: 'Closed' }
 
 function ScheduleSlots({ slots, title, onSelect }: { slots: Slot[]; title: string; onSelect: (startTime: string) => void }) {
   return (
@@ -29,9 +29,14 @@ function ScheduleSlots({ slots, title, onSelect }: { slots: Slot[]; title: strin
 }
 
 function Schedule({ availability, onSelect }: { availability: Availability; onSelect: (startTime: string) => void }) {
-  const { slots, openingHours } = availability
+  const { slots } = availability
+  const windows = effectiveWindows(availability)
   const availableCount = slots.filter(slot => slot.status === 'available').length
-  const message = !openingHours ? 'Closed on weekends'
+  const morning = slots.filter(slot => slot.startTime < '12:00')
+  const afternoon = slots.filter(slot => slot.startTime >= '12:00')
+  const first = slots[0]?.startTime
+  const last = slots.at(-1)?.endTime
+  const message = !windows.length ? 'Closed on this date'
     : slots.every(slot => slot.status === 'past') ? 'All times have passed'
     : availableCount === 0 ? 'No available times' : ''
 
@@ -40,15 +45,19 @@ function Schedule({ availability, onSelect }: { availability: Availability; onSe
       <p className={message ? 'message' : 'sr-only'} role="status">
         {message || `${availableCount} available times`}
       </p>
-      {openingHours && (
+      {slots.length > 0 && (
         <>
           <div className="overview" aria-hidden="true">
             <DayStrip slots={slots} />
-            <div className="axis"><span>{openingHours.startTime}</span><span>12:00</span><span>{openingHours.endTime}</span></div>
+            <div className="axis">
+              <span>{first}</span>
+              {first < '12:00' && last! > '12:00' && <span>12:00</span>}
+              <span>{last}</span>
+            </div>
           </div>
           <div className="periods">
-            <ScheduleSlots title="Morning" onSelect={onSelect} slots={slots.filter(slot => slot.startTime < '12:00')} />
-            <ScheduleSlots title="Afternoon" onSelect={onSelect} slots={slots.filter(slot => slot.startTime >= '12:00')} />
+            {morning.length > 0 && <ScheduleSlots title="Morning" onSelect={onSelect} slots={morning} />}
+            {afternoon.length > 0 && <ScheduleSlots title="Afternoon" onSelect={onSelect} slots={afternoon} />}
           </div>
         </>
       )}
@@ -82,6 +91,7 @@ export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSes
     : roomToCheck ? rooms?.find(room => room.id === roomToCheck) : rooms?.[0]
   const selectedId = selected?.id
   const availability = schedules?.find(schedule => schedule.roomId === selectedId)
+  const windows = availability ? effectiveWindows(availability) : []
   const [bookingTarget, setBookingTarget] = useState<BookingTarget | null>(null)
   const [confirmation, setConfirmation] = useState<{ booking: Booking; roomName: string } | null>(null)
   const agendaHeading = useRef<HTMLHeadingElement>(null)
@@ -218,7 +228,7 @@ export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSes
             <div>
               <h2 ref={agendaHeading} id="room-heading" tabIndex={-1}>{selected?.name ?? 'Daily agenda'}</h2>
               {availability && <p className="opening-hours">
-                {availability.openingHours ? `Office hours · ${availability.openingHours.startTime}–${availability.openingHours.endTime}` : 'Closed'}
+                {windows.length ? 'Office hours · ' + windows.map(window => `${window.startTime}–${window.endTime}`).join(' · ') : 'Closed'}
               </p>}
             </div>
             <div className="date-controls">
