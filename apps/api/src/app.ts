@@ -27,8 +27,8 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
     app.use(app.get(AuthStore).middleware())
     const server: Express = app.getHttpAdapter().getInstance()
     const access = app.get(SessionAccess)
-    server.use(['/api/rooms', '/api/admin/rooms'], async (req: Request, res: Response, next: NextFunction) => {
-      const admin = /^\/api\/admin\/rooms(?:\/|\?|$)/i.test(req.originalUrl)
+    server.use(['/api/rooms', '/api/admin/rooms', '/api/admin/bookings', '/api/admin/audit'], async (req: Request, res: Response, next: NextFunction) => {
+      const admin = /^\/api\/admin\/(?:rooms|bookings|audit)(?:\/|\?|$)/i.test(req.originalUrl)
       try { decodeURIComponent(req.path) } catch {
         res.setHeader('Cache-Control', 'no-store')
         const code = await roomAccessError(access, req, res, authConfig.origin, admin) ??
@@ -100,7 +100,7 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
     const jsonOptions = {
       limit: '100kb',
       verify(req: Request, _res: Response, buffer: Buffer, encoding: string) {
-        if (!/^\/api\/(?:admin\/(?:users|operations|rooms)|bookings)(?:\/|\?|$)/i.test(req.originalUrl)) return
+        if (!/^\/api\/(?:admin\/(?:users|operations|rooms|bookings|audit)|bookings)(?:\/|\?|$)/i.test(req.originalUrl)) return
         try {
           if (hasRepeatedJsonFields(new TextDecoder(encoding, { fatal: true }).decode(buffer))) {
             req.roomBookingInvalidAdminInput = true
@@ -146,7 +146,7 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
         next(error)
       }
     })
-    server.use(['/api/admin/users', '/api/admin/operations', '/api/admin/rooms', '/api/rooms'], (error: unknown, req: Request, _res: Response, next: NextFunction) => {
+    server.use(['/api/admin/users', '/api/admin/operations', '/api/admin/rooms', '/api/admin/bookings', '/api/admin/audit', '/api/rooms'], (error: unknown, req: Request, _res: Response, next: NextFunction) => {
       const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
       if (typeof status === 'number' && status >= 400 && status < 500) {
         req.body = undefined
@@ -164,7 +164,7 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
   if (existsSync(webIndex)) {
     app.useStaticAssets(webRoot)
     const server: Express = app.getHttpAdapter().getInstance()
-    server.get(['/dashboard', '/availability', '/bookings', '/notifications', '/admin/users', '/admin/rooms', '/admin/rooms/:roomId/schedule'], (_req, res) => res.sendFile('index.html', { root: webRoot }))
+    server.get(['/dashboard', '/availability', '/bookings', '/notifications', '/admin/users', '/admin/rooms', '/admin/rooms/:roomId/schedule', '/admin/bookings', '/admin/audit'], (_req, res) => res.sendFile('index.html', { root: webRoot }))
   }
 
   return app

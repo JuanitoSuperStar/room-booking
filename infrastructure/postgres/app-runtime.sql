@@ -54,3 +54,7 @@ GRANT EXECUTE ON FUNCTION public.read_room_schedule(jsonb,text,date,date,uuid) T
 GRANT EXECUTE ON FUNCTION public.preview_room_schedule(jsonb,text,jsonb) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.apply_room_schedule(jsonb,uuid,text,text,jsonb,text,bigint) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.reschedule_employee_booking(jsonb,uuid,text,uuid,integer,text,date,time,integer) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.admin_booking_list(jsonb,text,text,uuid,date,date,bigint,integer) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.admin_booking_detail(jsonb,uuid) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.admin_cancel_booking(jsonb,uuid,text,uuid,integer,text) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.admin_audit_list(jsonb,text,text,uuid,text,text,date,date,bigint,integer) TO room_booking_app;

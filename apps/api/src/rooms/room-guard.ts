@@ -12,7 +12,9 @@ export async function roomAccessError(access: SessionAccess, req: Request, res: 
   const path = req.originalUrl.split('?')[0]
   const schedule = /^\/api\/admin\/rooms\/[^/]+\/(?:schedule|weekly|closures)(?:\/|$)/i.test(path) ||
     /\/impact\/?$/i.test(path) && req.body?.command !== 'status'
-  const permission = schedule ? (read ? 'schedules:read' : 'schedules:manage') : (read ? 'rooms:read' : 'rooms:manage')
+  const permission = /^\/api\/admin\/audit(?:\/|$)/i.test(path) ? 'audit:read'
+    : /^\/api\/admin\/bookings(?:\/|$)/i.test(path) ? (read ? 'bookings:read' : 'bookings:cancel')
+    : schedule ? (read ? 'schedules:read' : 'schedules:manage') : (read ? 'rooms:read' : 'rooms:manage')
   if (admin && !req.roomBookingProfile?.permissions.includes(permission)) return 'ADMIN_REQUIRED'
   if (!read && req.get('Origin') !== origin) return 'INVALID_ORIGIN'
 }
@@ -23,7 +25,7 @@ export class RoomGuard implements CanActivate {
     const http = context.switchToHttp()
     const req = http.getRequest<Request>(), res = http.getResponse<Response>()
     res.setHeader('Cache-Control', 'no-store')
-    const error = await roomAccessError(this.access, req, res, this.config.origin, /^\/api\/admin\/rooms(?:\/|\?|$)/i.test(req.originalUrl))
+    const error = await roomAccessError(this.access, req, res, this.config.origin, /^\/api\/admin\/(?:rooms|bookings|audit)(?:\/|\?|$)/i.test(req.originalUrl))
     if (error) throw new RoomError(error)
     return true
   }

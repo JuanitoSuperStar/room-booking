@@ -133,6 +133,8 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     }
     const rooms = contract.paths['/api/rooms'].get
     for (const [path, method] of [
+      ['/api/admin/bookings', 'get'], ['/api/admin/bookings/{bookingId}', 'get'],
+      ['/api/admin/bookings/{bookingId}/cancel', 'post'], ['/api/admin/audit', 'get'],
       ['/api/admin/rooms', 'get'], ['/api/admin/rooms', 'post'],
       ['/api/admin/rooms/{roomId}', 'get'], ['/api/admin/rooms/{roomId}', 'patch'],
       ['/api/admin/rooms/{roomId}/schedule', 'get'], ['/api/admin/rooms/{roomId}/weekly', 'put'],
@@ -155,6 +157,9 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.equal(response.status, 401)
       assert.deepEqual(await response.json(), operation.responses['401'].content['application/json'].example)
     }
+    const auditItem = contract.paths['/api/admin/audit'].get.responses['200'].content['application/json'].schema.properties.items.items
+    assert.equal(auditItem.properties.targetId.nullable, true)
+    assert.ok(auditItem.properties.outcome.enum.includes('redacted'))
     const availability = contract.paths['/api/rooms/{roomId}/availability'].get
     assert.deepEqual(Object.keys(rooms.responses), ['200', '400', '401', '503'])
     assert.deepEqual(Object.keys(availability.responses), ['200', '400', '401', '404', '503'])
@@ -402,6 +407,7 @@ test('administration validates inputs before directory commands and after author
   const userId = '23a81be4-6d2c-42ea-924e-66859aee8832'
   const operationId = '98d1f87b-606a-4fa0-8beb-dcdbc3ac767e'
   let auth = 'anonymous'
+  let permissions = ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage', 'bookings:read', 'bookings:cancel', 'audit:read']
   app.get(SessionAccess).verify = async req => {
     if (auth === 'anonymous') return 'invalid'
     if (auth === 'outage') return 'unavailable'
@@ -409,7 +415,7 @@ test('administration validates inputs before directory commands and after author
       employeeId: actorId, sessionId: 'sid', generation: 0, role: auth,
       expiresAt: Date.now() + 1000, issuer: 'http://localhost:8080/realms/room-booking', subject: 'actor',
     }
-    req.roomBookingProfile = { permissions: auth === 'administrator' ? ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage'] : [] }
+    req.roomBookingProfile = { permissions: auth === 'administrator' ? permissions : [] }
     // The mock does not persist a browser session.
     Object.defineProperty(req.session, 'providerSid', { value: 'provider-sid', configurable: true })
     return 'valid'
@@ -441,6 +447,17 @@ test('administration validates inputs before directory commands and after author
     auth = 'outage'
     await check(create, {}, 503, 'IDENTITY_UNAVAILABLE')
     auth = 'administrator'
+    const allPermissions = permissions
+    for (const [permission, path, options] of [
+      ['bookings:read', '/api/admin/bookings?status=invalid', {}],
+      ['audit:read', '/api/admin/audit?area=invalid', {}],
+      ['bookings:cancel', '/api/admin/bookings/' + userId + '/cancel', { method: 'POST', headers, body: '{' }],
+    ]) {
+      permissions = allPermissions.filter(value => value !== permission)
+      await check(path, options, 403, 'ADMIN_REQUIRED')
+      permissions = allPermissions
+      await check(path, options, 400, 'INVALID_REQUEST')
+    }
     await check(create + '/%FF/status', { method: 'PUT', headers: { ...headers, Origin: 'http://elsewhere.test' } }, 403, 'INVALID_ORIGIN')
     await check(create, { method: 'POST', headers: { ...headers, Origin: 'http://elsewhere.test' }, body: '{truncated' }, 403, 'INVALID_ORIGIN')
     await check(create + '/%FF/status', { method: 'PUT', headers }, 400, 'INVALID_REQUEST')

@@ -123,5 +123,18 @@ export class RoomsRepository implements OnApplicationShutdown {
     })
   }
 
+  adminRecords(actor: SessionActor, query: string, params: unknown[]) {
+    return this.transaction(actor, true, async client => {
+      const { rows } = await client.query(query, [actor, ...params])
+      return rows[0].data
+    })
+  }
+
+  adminCancel(actor: SessionActor, key: string, id: string, version: number, reason: string) {
+    const fingerprint = this.signing.fingerprint({ action: 'booking.cancel', id, version, reason })
+    return this.adminRecords(actor, 'SELECT public.admin_cancel_booking($1,$2,$3,$4,$5,$6) AS data',
+      [key, fingerprint, id, version, reason])
+  }
+
   async onApplicationShutdown() { await this.pool.end() }
 }

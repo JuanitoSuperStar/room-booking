@@ -16,7 +16,7 @@ const impactToken: SchemaObject = { type: 'string', maxLength: 300, description:
 const metadata = { name, location, capacity, amenities }
 const roomProperties = { id, name, location: { ...location, nullable: true }, capacity: { ...capacity, nullable: true }, amenities }
 const adminProperties = { ...roomProperties, active: { type: 'boolean' }, version }
-function dto(properties: Record<string, SchemaObject>): SchemaObject { return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties } }
+export function dto(properties: Record<string, SchemaObject>): SchemaObject { return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties } }
 const room = dto(roomProperties), adminRoom = dto(adminProperties)
 const detail = dto({ ...adminProperties, futureBookingCount: { type: 'integer', minimum: 0 } })
 const page = dto({ items: { type: 'array', items: adminRoom }, page: version, pageSize: { ...version, maximum: 100 }, total: { type: 'integer', minimum: 0 } })
@@ -27,10 +27,10 @@ const sampleToken = '1894010700000.' + 'a'.repeat(64) + '.' + 'b'.repeat(64)
 const range = dto({ date: { type: 'string', format: 'date' }, startTime: { type: 'string' }, endTime: { type: 'string' } })
 const sampleImpact = { roomId: sample.id, version: 4, affectedCount: 1, affectedRanges: [{ date: '2030-01-07', startTime: '10:00', endTime: '11:00' }], impactToken: sampleToken, expiresAt: '2030-01-06T18:05:00.000Z' }
 
-function response(status: number, schema: SchemaObject, example: unknown, description: string, headers?: Record<string, { schema: SchemaObject; example: string }>) {
+export function response(status: number, schema: SchemaObject, example: unknown, description: string, headers?: Record<string, { schema: SchemaObject; example: string }>) {
   return ApiResponse({ status, description, content: { 'application/json': { schema, example } }, ...(headers ? { headers } : {}) })
 }
-function errors(...codes: RoomErrorCode[]) {
+export function errors(...codes: RoomErrorCode[]) {
   const byStatus = new Map<number, RoomErrorCode[]>()
   for (const code of codes) {
     const status = ROOM_ERRORS[code][0]
@@ -45,18 +45,18 @@ function errors(...codes: RoomErrorCode[]) {
   })
 }
 const employeeErrors = ['INVALID_ROOM_QUERY', 'AUTHENTICATION_REQUIRED', 'IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'] as const
-const adminErrors = ['INVALID_REQUEST', 'AUTHENTICATION_REQUIRED', 'ADMIN_REQUIRED', 'IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'] as const
+export const adminErrors = ['INVALID_REQUEST', 'AUTHENTICATION_REQUIRED', 'ADMIN_REQUIRED', 'IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'] as const
 const roomParameter = () => ApiParam({ name: 'roomId', schema: id, required: true })
-const originHeader = () => ApiHeader({ name: 'Origin', required: true, example: 'http://localhost:3000' })
-const keyHeader = () => ApiHeader({ name: 'Idempotency-Key', required: true, schema: { type: 'string', format: 'uuid' }, example: versionKey })
+export const originHeader = () => ApiHeader({ name: 'Origin', required: true, example: 'http://localhost:3000' })
+export const keyHeader = () => ApiHeader({ name: 'Idempotency-Key', required: true, schema: { type: 'string', format: 'uuid' }, example: versionKey })
 const filterDecorators = () => [
   ApiQuery({ name: 'q', required: false, schema: { type: 'string', maxLength: 100 }, description: 'Literal substring of room name or location.', example: 'and' }),
   ApiQuery({ name: 'location', required: false, schema: location, example: 'Floor 2' }),
   ApiQuery({ name: 'minCapacity', required: false, schema: capacity, example: 6 }),
   ApiQuery({ name: 'amenity', required: false, schema: amenities, style: 'form', explode: true, description: 'Repeat the key to require every amenity.', example: ['display', 'whiteboard'] }),
 ]
-function operation(summary: string, request: string) { return ApiOperation({ summary, description: 'Requires the verified same-origin session cookie.\n\n```js\n' + request + '\nconsole.log(response.status, await response.json())\n```' }) }
-function mutationExample(path: string, method: string, body: unknown, keyed = true) {
+export function operation(summary: string, request: string) { return ApiOperation({ summary, description: 'Requires the verified same-origin session cookie.\n\n```js\n' + request + '\nconsole.log(response.status, await response.json())\n```' }) }
+export function mutationExample(path: string, method: string, body: unknown, keyed = true) {
   return `const response = await fetch('${path}', {\n  method: '${method}',\n  headers: { 'Content-Type': 'application/json'${keyed ? ", 'Idempotency-Key': crypto.randomUUID()" : ''} },\n  body: JSON.stringify(${JSON.stringify(body)})\n})`
 }
 export function ApiRoomsList() {
