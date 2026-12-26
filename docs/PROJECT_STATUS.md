@@ -30,7 +30,26 @@ The [design ticket #35](https://github.com/JuanitoSuperStar/room-booking/issues/
 
 The directory uses the dedicated Keycloak extension and separate service writer. Verification for #37 on isolated stacks covered fresh Compose, the actual `v1.0.0` realm and database upgrade, the full existing authentication suite, the live directory security and email lifecycle, and PostgreSQL coordination, audit and per-write fault recovery. Use disposable realms and databases for the lifecycle and direct-provider tests. The #38 screen adds responsive directory and account views, accessible confirmation forms, authoritative permission restrictions, and recovery using the original operation reference. See the [administrator access proposal](v2/administrator-access.md) for the design and release verification criteria.
 
-The [room and booking design (#39)](https://github.com/JuanitoSuperStar/room-booking/issues/39) was approved and merged in [PR #55](https://github.com/JuanitoSuperStar/room-booking/pull/55). The [room management implementation (#40)](https://github.com/JuanitoSuperStar/room-booking/issues/40) was merged in [PR #56](https://github.com/JuanitoSuperStar/room-booking/pull/56). See the [room API](api/room-management.md), [domain proposal](v2/room-scheduling.md) and [Altiplano preview](v2/rooms-preview.html). The issue and linked PR record verification and review. [Configurable schedules (#41)](https://github.com/JuanitoSuperStar/room-booking/issues/41) are on branch `codex/41-room-schedules`. See the [schedule API](api/room-schedules.md) for weekly windows, closures, and impact confirmation.
+The [room and booking design (#39)](https://github.com/JuanitoSuperStar/room-booking/issues/39) was approved and merged in [PR #55](https://github.com/JuanitoSuperStar/room-booking/pull/55). The [room management implementation (#40)](https://github.com/JuanitoSuperStar/room-booking/issues/40) was merged in [PR #56](https://github.com/JuanitoSuperStar/room-booking/pull/56). See the [room API](api/room-management.md), [domain proposal](v2/room-scheduling.md) and [Altiplano preview](v2/rooms-preview.html). The issue and linked PR record verification and review.
+
+### Rooms and booking operations on main
+
+The following tickets are complete. The linked contracts describe the current API.
+
+| Ticket | Merged PR | API contract |
+| --- | --- | --- |
+| [#41](https://github.com/JuanitoSuperStar/room-booking/issues/41) | [#57](https://github.com/JuanitoSuperStar/room-booking/pull/57) | [Weekly opening hours, closures and impact confirmation](api/room-schedules.md) |
+| [#42](https://github.com/JuanitoSuperStar/room-booking/issues/42) | [#58](https://github.com/JuanitoSuperStar/room-booking/pull/58) | [Private booking history, filters and event details](api/booking-history.md) |
+| [#43](https://github.com/JuanitoSuperStar/room-booking/issues/43) | [#59](https://github.com/JuanitoSuperStar/room-booking/pull/59) | [Atomic rescheduling](api/booking-history.md) and [inbox notifications](api/notifications.md) |
+| [#44](https://github.com/JuanitoSuperStar/room-booking/issues/44) | [#60](https://github.com/JuanitoSuperStar/room-booking/pull/60) | [Administrator booking overview, cancellation and redacted audit history](api/admin-bookings.md) |
+
+[PR #61](https://github.com/JuanitoSuperStar/room-booking/pull/61) removed a duplicate room reactivation from the administration integration test. Both `foundation` and `keycloak-existing-volume` passed on [main at `3262926`](https://github.com/JuanitoSuperStar/room-booking/actions/runs/51904461990), including authentication and directory checks after the V1 upgrade.
+
+### Next ticket
+
+Start from current `main` with [#46, design email notification delivery and preferences](https://github.com/JuanitoSuperStar/room-booking/issues/46). Its prerequisites, #35 and #39, are complete. Agree on recipient eligibility, employee preferences, durable delivery and retries, reminder timing, and upgrade behavior before implementation. Preserve the personal inbox and keep booking outcomes independent of mail delivery.
+
+[#47](https://github.com/JuanitoSuperStar/room-booking/issues/47) depends on #46 for booking event emails. [#48](https://github.com/JuanitoSuperStar/room-booking/issues/48) depends on both for reminders and preferences. [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45) follows with V2 validation and release.
 
 ## Record progress before switching contexts
 
