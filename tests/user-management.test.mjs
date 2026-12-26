@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Pool } from 'pg'
+import { AuthStore } from '../apps/api/dist/auth/auth-store.js'
 import { DirectoryProviderError } from '../apps/api/dist/admin/keycloak-directory.js'
 import { ManagementRepository } from '../apps/api/dist/admin/management-repository.js'
 import { UserManagementService } from '../apps/api/dist/admin/user-management.service.js'
@@ -407,4 +408,72 @@ test('management transactions, policy, idempotency, audit and ambiguous provider
     await owner.query('DELETE FROM employees WHERE oidc_issuer = $1', [issuer])
     await owner.end()
   }
+})
+
+test('incomplete login metadata preserves a pending mail binding without completing setup', async t => {
+  const ownerUrl = process.env.DATABASE_URL
+  const owner = new Pool({ connectionString: ownerUrl })
+  const runtime = new URL(ownerUrl)
+  runtime.username = 'room_booking_app'
+  runtime.password = process.env.APP_DB_PASSWORD ?? 'room_booking_app_dev'
+  process.env.DATABASE_URL = process.env.TEST_RUNTIME_DATABASE_URL ?? runtime.href
+  const store = new AuthStore({ sessionSecret: randomUUID() })
+  process.env.DATABASE_URL = ownerUrl
+  const actor = { employeeId: randomUUID(), subject: randomUUID(), sessionId: randomUUID(),
+    issuer: 'https://identity.example.test', generation: 0, role: 'employee', expiresAt: Date.now() + 60_000 }
+  const roomId = 'mail-' + randomUUID()
+  t.after(async () => {
+    await store.onApplicationShutdown()
+    await owner.query('DELETE FROM bookings WHERE employee_id=$1', [actor.employeeId])
+    await owner.query('DELETE FROM rooms WHERE id=$1', [roomId])
+    await owner.query('DELETE FROM app_sessions WHERE sid=$1', [actor.sessionId])
+    await owner.query('DELETE FROM employees WHERE id=$1', [actor.employeeId])
+    await owner.end()
+  })
+  await owner.query(`INSERT INTO employees(id,oidc_issuer,oidc_subject,setup_pending,email_reverification_pending)
+    VALUES ($1,$2,$3,true,true)`, [actor.employeeId, actor.issuer, actor.subject])
+  await owner.query("INSERT INTO rooms(id,name) VALUES ($1,'Mailbox test')", [roomId])
+  const login = async verified => {
+    await owner.query(`INSERT INTO app_sessions(sid,sess,expire) VALUES ($1,$2,clock_timestamp()+interval '1 minute')
+      ON CONFLICT (sid) DO UPDATE SET sess=excluded.sess`, [actor.sessionId, { ...actor, verified: false }])
+    assert.equal(await store.completeLogin(actor, { startedAt: new Date() }, Date.now() / 1000,
+      verified, 'owner@example.test', 'client-uuid'), true)
+  }
+  const state = async () => (await owner.query(`SELECT recipient_digest,recipient_revision,recipient_client_id,
+    setup_pending,email_reverification_pending,last_verified_sign_in_at FROM employees WHERE id=$1`, [actor.employeeId])).rows[0]
+  await login(undefined)
+  const pending = await state()
+  assert.equal(pending.setup_pending, true)
+  assert.equal(pending.email_reverification_pending, true)
+  assert.equal(pending.last_verified_sign_in_at, null)
+  assert.equal(pending.recipient_digest, null)
+  await login(true)
+  const verified = await state()
+  assert.ok(verified.recipient_digest)
+  assert.equal(verified.setup_pending, false)
+  assert.equal(verified.email_reverification_pending, false)
+  // Keep the fixture pending even when the Compose worker is active.
+  const client = await owner.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query(`INSERT INTO bookings(room_id,employee_id,starts_at,ends_at)
+      VALUES ($1,$2,'2030-01-07 09:00-04','2030-01-07 09:30-04')`, [roomId, actor.employeeId])
+    await client.query("UPDATE booking_email_jobs SET due_at=clock_timestamp()+interval '1 hour' WHERE employee_id=$1",
+      [actor.employeeId])
+    await client.query('COMMIT')
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally {
+    client.release()
+  }
+  await login(undefined)
+  assert.deepEqual(await state(), verified)
+  const { rows: [job] } = await owner.query('SELECT state,recipient_revision FROM booking_email_jobs WHERE employee_id=$1', [actor.employeeId])
+  assert.deepEqual(job, { state: 'pending', recipient_revision: verified.recipient_revision })
+  await login(false)
+  const invalid = await state()
+  assert.equal(invalid.recipient_digest, null)
+  assert.equal(invalid.recipient_client_id, null)
+  assert.ok(invalid.recipient_revision > job.recipient_revision)
 })

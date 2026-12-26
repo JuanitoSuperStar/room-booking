@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { bookingMessage, createTransport } from '../apps/api/dist/mail/transport.js'
+import { BookingMailWorker } from '../apps/api/dist/mail/worker.js'
+import { recipientDigest } from '../apps/api/dist/auth/email-address.js'
+
+const origin = 'https://booking.example.test'
+const event = {
+  type: 'BOOKING_RESCHEDULED', admin: false,
+  previous: { roomName: 'Andes', date: '2027-01-04', startTime: '23:30', endTime: '24:00' },
+  current: { roomName: 'Altiplano', date: '2027-01-05', startTime: '11:00', endTime: '11:30' },
+}
+
+test('mail renders immutable office intervals and a private inbox link', () => {
+  const { subject, text } = bookingMessage(event, origin)
+  assert.equal(subject, 'Booking rescheduled')
+  assert.match(text, /Andes, 4 January 2027, 23:30–24:00/)
+  assert.match(text, /Altiplano, 5 January 2027, 11:00–11:30/)
+  assert.ok(text.endsWith(origin + '/notifications'))
+  assert.match(bookingMessage({ ...event, type: 'BOOKING_CANCELED', admin: true }, origin).text, /Canceled by administration/)
+})
+
+test('uncertain identity defers without clearing the binding, ineligible profiles suppress', async () => {
+  const job = { id: randomUUID(), token: randomUUID(), issuer: origin, subject: 'owner', clientId: 'application' }
+  const calls = []
+  const pool = { async query(sql, args) {
+    calls.push(args)
+    return { rows: [{ job, event: null }] }
+  } }
+  let profile
+  const reader = { async readRecipient() {
+    if (!profile) throw new Error('Incomplete identity data')
+    return profile
+  } }
+  const worker = new BookingMailWorker(pool, reader, { issuer: { href: origin }, sessionSecret: 'test' },
+    () => assert.fail('Cannot send'))
+  await worker.runOnce()
+  assert.deepEqual(calls.pop(), [job.id, job.token, 'retry'])
+  profile = { status: 'valid', email: 'owner@example.test', emailVerified: false, roles: ['employee'], requiredActions: [] }
+  await worker.runOnce()
+  assert.deepEqual(calls.pop(), [job.id, job.token, null, null])
+  profile.emailVerified = true
+  await worker.runOnce()
+  assert.deepEqual(calls.pop(), [job.id, job.token, recipientDigest('test', origin, 'owner', profile.email), 'employee'])
+})
+
+test('SMTP refuses before acceptance or drops the final acknowledgment', { timeout: 10_000 }, async t => {
+  let greet = false
+  let reply = '451 Try later'
+  let submitted = 0
+  let dropConnection = true
+  const server = createServer(socket => {
+    if (greet) socket.write('220 local.test SMTP\r\n')
+    let buffer = ''
+    let data = false
+    socket.on('data', chunk => {
+      buffer += chunk
+      while (buffer.includes('\r\n')) {
+        const line = buffer.slice(0, buffer.indexOf('\r\n'))
+        buffer = buffer.slice(line.length + 2)
+        if (data) {
+          if (line === '.') {
+            submitted++
+            if (dropConnection) socket.destroy()
+          }
+        } else if (line.startsWith('RCPT TO') && reply) socket.write(reply + '\r\n')
+        else if (line === 'DATA') {
+          data = true
+          socket.write('354 Send data\r\n')
+        } else socket.write('250 OK\r\n')
+      }
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  process.env.BOOKING_SMTP_PORT = String(server.address().port)
+  process.env.BOOKING_SMTP_HOST = '127.0.0.1'
+  process.env.BOOKING_SMTP_FROM = 'bookings@example.test'
+  const send = createTransport('mailpit', origin, {
+    connectionTimeout: 2000, greetingTimeout: 100, socketTimeout: 1000,
+  })
+  const attempt = () => send(randomUUID(), 'recipient@example.test', event)
+  assert.equal(await attempt(), 'retry', 'A missing greeting precedes submission')
+  greet = true
+  assert.equal(await attempt(), 'retry')
+  reply = '550 Rejected'
+  assert.equal(await attempt(), 'failed')
+  assert.equal(submitted, 0)
+  reply = null
+  assert.equal(await attempt(), 'uncertain')
+  assert.equal(submitted, 1)
+  dropConnection = false
+  assert.equal(await attempt(), 'uncertain', 'A socket timeout after DATA may follow acceptance')
+  assert.equal(submitted, 2)
+})

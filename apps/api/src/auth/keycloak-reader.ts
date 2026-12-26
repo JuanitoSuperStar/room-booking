@@ -3,7 +3,7 @@ import { AUTH_CONFIG, CLIENT_ID, SESSION_READER_CLIENT_ID, type AuthConfig } fro
 import { applicationRoles, accessRole, type AppRole } from './roles'
 
 export type IdentityResult =
-  | { status: 'valid'; roles: AppRole[]; displayName: string; emailVerified: boolean; requiredActions: string[] }
+  | { status: 'valid'; clientId: string; roles: AppRole[]; displayName: string; email?: string; emailVerified?: boolean; requiredActions: string[] }
   | { status: 'denied' | 'session-missing' }
 
 type RecordValue = Record<string, unknown>
@@ -34,12 +34,14 @@ function roleNames(value: unknown) {
   return applicationRoles(items.map(item => item.name))
 }
 
+export class ReaderPermissionError extends Error {}
+
 @Injectable()
 export class KeycloakReader {
   private token?: { value: string; expiresAt: number }
   private tokenRequest?: Promise<string>
 
-  constructor(@Inject(AUTH_CONFIG) private readonly config: AuthConfig) {}
+  constructor(@Inject(AUTH_CONFIG) private readonly config: Pick<AuthConfig, 'issuer' | 'backchannel' | 'sessionReaderSecret'>) {}
 
   private url(path: string) {
     return new URL(path, this.config.backchannel ?? this.config.issuer.origin)
@@ -88,6 +90,7 @@ export class KeycloakReader {
       response = await this.fetch(path, { headers: { Authorization: `Bearer ${refreshed}` } })
     }
     if (allowMissing && response.status === 404) return null
+    if (response.status === 403) throw new ReaderPermissionError()
     if (!response.ok) throw new Error('Identity provider directory lookup failed.')
     const body: unknown = await response.json()
     if (body === null) throw new Error('Unexpected identity provider response.')
@@ -95,6 +98,14 @@ export class KeycloakReader {
   }
 
   async read(subject: string, sid: string): Promise<IdentityResult> {
+    return this.readIdentity(subject, sid)
+  }
+
+  async readRecipient(subject: string, clientId: string) {
+    return this.readIdentity(subject, undefined, clientId)
+  }
+
+  private async readIdentity(subject: string, sid?: string, clientId?: string): Promise<IdentityResult> {
     const realm = this.config.issuer.pathname.replace(/\/realms\/room-booking$/, '/admin/realms/room-booking')
     const path = `${realm}/users/${pathId(subject)}`
     const result = await this.get(path, true)
@@ -105,27 +116,41 @@ export class KeycloakReader {
     }
     if (!profile.enabled) return { status: 'denied' }
 
-    const sessions = await this.get(path + '/sessions', true)
-    if (sessions === null) return { status: 'denied' }
-    const online = records(sessions)
-    for (const entry of online) {
-      if (typeof entry.id !== 'string' || !entry.id || entry.userId !== subject ||
-          Object.values(object(entry.clients)).some(value => typeof value !== 'string')) {
-        throw new Error('Unexpected identity provider session response.')
+    if (sid !== undefined) {
+      const sessions = await this.get(path + '/sessions', true)
+      if (sessions === null) return { status: 'denied' }
+      const online = records(sessions)
+      for (const entry of online) {
+        if (typeof entry.id !== 'string' || !entry.id || entry.userId !== subject ||
+            Object.values(object(entry.clients)).some(value => typeof value !== 'string')) {
+          throw new Error('Unexpected identity provider session response.')
+        }
       }
-    }
-    const current = online.find(entry => entry.id === sid)
-    if (!current) return { status: 'session-missing' }
-    const clientIds = Object.entries(object(current.clients))
-      .filter(([, name]) => name === CLIENT_ID)
-      .map(([id]) => id)
-    if (clientIds.length > 1) throw new Error('Unexpected identity provider session clients.')
-    if (!clientIds.length) return { status: 'session-missing' }
+      const current = online.find(entry => entry.id === sid)
+      if (!current) return { status: 'session-missing' }
+      const clientIds = Object.entries(object(current.clients))
+        .filter(([, name]) => name === CLIENT_ID)
+        .map(([id]) => id)
+      if (clientIds.length > 1) throw new Error('Unexpected identity provider session clients.')
+      if (!clientIds.length) return { status: 'session-missing' }
 
-    const mapping = path + '/role-mappings/clients/' + pathId(clientIds[0])
+      clientId = clientIds[0]
+    } else {
+      if (!clientId) throw new Error('Missing application client identifier.')
+      const client = object(await this.get(`${realm}/clients/${pathId(clientId)}`))
+      if (client.id !== clientId || client.clientId !== CLIENT_ID || typeof client.enabled !== 'boolean') {
+        throw new Error('Unexpected application client response.')
+      }
+      if (!client.enabled || profile.serviceAccountClientId) return { status: 'denied' }
+    }
+
+    const mapping = path + '/role-mappings/clients/' + pathId(clientId)
     const direct = await this.get(mapping, true)
     const effective = await this.get(mapping + '/composite', true)
-    if (direct === null || effective === null) return { status: 'denied' }
+    if (direct === null || effective === null) {
+      if (sid === undefined) throw new Error('Missing application role response.')
+      return { status: 'denied' }
+    }
     const directRoles = roleNames(direct)
     const effectiveRoles = roleNames(effective)
     if (!directRoles || !effectiveRoles || accessRole(directRoles) !== accessRole(effectiveRoles)) {
@@ -138,12 +163,18 @@ export class KeycloakReader {
     // Missing legacy profile metadata does not establish a verified mailbox or
     // prove that credential actions have completed.
     const actions = profile.requiredActions
+    if (sid === undefined && (typeof profile.emailVerified !== 'boolean' || !Array.isArray(actions))) {
+      throw new Error('Incomplete identity provider recipient profile.')
+    }
     if (actions !== undefined && (!Array.isArray(actions) || actions.some(action => typeof action !== 'string'))) {
       throw new Error('Unexpected identity provider required actions.')
     }
     return {
-      status: 'valid', roles: directRoles, displayName,
-      emailVerified: profile.emailVerified === true && Array.isArray(actions),
+      status: 'valid', clientId, roles: directRoles, displayName,
+      ...(typeof profile.email === 'string' ? { email: profile.email } : {}),
+      emailVerified: typeof profile.emailVerified === 'boolean' && Array.isArray(actions)
+        ? profile.emailVerified
+        : undefined,
       requiredActions: actions as string[] | undefined ?? [],
     }
   }

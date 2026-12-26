@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { createApp } from '../apps/api/dist/app.js'
-import { KeycloakReader } from '../apps/api/dist/auth/keycloak-reader.js'
+import { KeycloakReader, ReaderPermissionError } from '../apps/api/dist/auth/keycloak-reader.js'
 import { SessionAccess } from '../apps/api/dist/auth/session-access.js'
 import { UserManagementService } from '../apps/api/dist/admin/user-management.service.js'
 import { KeycloakDirectory } from '../apps/api/dist/admin/keycloak-directory.js'
@@ -300,7 +300,24 @@ test('session reader distinguishes unavailable provider data from a revoked sess
       res.end(JSON.stringify(body))
     }
     if (path.endsWith('/protocol/openid-connect/token')) return send(200, { access_token: 'test-reader-token', expires_in: 60 })
+    if (path === '/admin/realms/room-booking/clients/client-uuid') {
+      if (mode === 'forbidden-client') return send(403, {})
+      if (mode === 'missing-client') return send(404, {})
+      return send(200, { id: 'client-uuid', clientId: 'room-booking-app', enabled: true })
+    }
     if (path === userPath) {
+      if (mode === 'missing-actions') return send(200, {
+        id: 'subject', enabled: true, username: 'employee', email: 'employee@example.test', emailVerified: true,
+      })
+      if (mode === 'missing-verification') return send(200, {
+        id: 'subject', enabled: true, username: 'employee', email: 'employee@example.test', requiredActions: [],
+      })
+      if (mode === 'unverified-profile') return send(200, {
+        id: 'subject', enabled: true, username: 'employee', email: 'employee@example.test', emailVerified: false, requiredActions: [],
+      })
+      if (mode === 'verified-profile') return send(200, {
+        id: 'subject', enabled: true, username: 'employee', email: 'employee@example.test', emailVerified: true, requiredActions: [],
+      })
       if (mode === 'null-profile') return send(200, null)
       if (mode === 'removed') return send(404, {})
       return send(200, { id: 'subject', enabled: true, username: 'employee' })
@@ -320,7 +337,24 @@ test('session reader distinguishes unavailable provider data from a revoked sess
   const issuer = new URL(`http://127.0.0.1:${server.address().port}/realms/room-booking`)
   const reader = new KeycloakReader({ issuer, origin: 'http://localhost:3000', sessionReaderSecret: 'local-test-secret' })
   try {
-    assert.deepEqual(await reader.read('subject', 'sid'), { status: 'valid', roles: ['employee'], displayName: 'employee', emailVerified: false, requiredActions: [] })
+    assert.deepEqual(await reader.read('subject', 'sid'), { status: 'valid', clientId: 'client-uuid', roles: ['employee'], displayName: 'employee', emailVerified: undefined, requiredActions: [] })
+    mode = 'verified-profile'
+    const profile = await reader.read('subject', 'sid')
+    assert.equal(profile.email, 'employee@example.test')
+    assert.equal(profile.emailVerified, true)
+    assert.deepEqual(await reader.readRecipient('subject', profile.clientId), profile)
+    mode = 'valid'
+    await assert.rejects(reader.readRecipient('subject', profile.clientId), /Incomplete identity provider recipient profile/)
+    for (mode of ['missing-actions', 'missing-verification']) {
+      assert.equal((await reader.read('subject', 'sid')).emailVerified, undefined)
+      await assert.rejects(reader.readRecipient('subject', profile.clientId), /Incomplete identity provider recipient profile/)
+    }
+    mode = 'unverified-profile'
+    assert.equal((await reader.readRecipient('subject', profile.clientId)).emailVerified, false)
+    mode = 'missing-client'
+    await assert.rejects(reader.readRecipient('subject', profile.clientId), /directory lookup failed/)
+    mode = 'forbidden-client'
+    await assert.rejects(reader.readRecipient('subject', profile.clientId), ReaderPermissionError)
     mode = 'null-profile'
     await assert.rejects(reader.read('subject', 'sid'), /Unexpected identity provider response/)
     mode = 'malformed-session'
@@ -336,7 +370,7 @@ test('session reader distinguishes unavailable provider data from a revoked sess
 })
 
 test('the split development API removes infrastructure provisioning credentials', () => {
-  const provisioning = ['POSTGRES_PASSWORD', 'KEYCLOAK_DB_PASSWORD', 'KEYCLOAK_ADMIN_USERNAME',
+  const provisioning = ['MAIL_DB_PASSWORD', 'MAIL_DATABASE_URL', 'BOOKING_SMTP_PASSWORD', 'BOOKING_SMTP_USER', 'POSTGRES_PASSWORD', 'KEYCLOAK_DB_PASSWORD', 'KEYCLOAK_ADMIN_USERNAME',
     'KEYCLOAK_ADMIN_PASSWORD', 'KEYCLOAK_OFFICE_ADMIN_PASSWORD', 'KEYCLOAK_EMPLOYEE_ONE_PASSWORD', 'KEYCLOAK_EMPLOYEE_TWO_PASSWORD']
   const env = Object.fromEntries(provisioning.map(name => [name, 'test-provisioning-value']))
   execFileSync(process.execPath, ['--require', './apps/api/dev-env.cjs', '-e', `

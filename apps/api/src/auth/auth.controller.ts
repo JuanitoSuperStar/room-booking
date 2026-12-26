@@ -149,7 +149,7 @@ export class AuthController {
       await this.saveSession(req)
       const actor = sessionActor(req, true)
       completed = !!actor && await this.store.completeLogin(actor, attempt, claims.auth_time,
-        live.emailVerified && live.requiredActions.length === 0)
+        live.emailVerified && live.requiredActions.length === 0, live.email, live.clientId)
     } catch {
       await this.access.destroy(req, res).catch(() => {})
       throw identityUnavailable()

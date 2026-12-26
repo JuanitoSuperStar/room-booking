@@ -58,3 +58,26 @@ GRANT EXECUTE ON FUNCTION public.admin_booking_list(jsonb,text,text,uuid,date,da
 GRANT EXECUTE ON FUNCTION public.admin_booking_detail(jsonb,uuid) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.admin_cancel_booking(jsonb,uuid,text,uuid,integer,text) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.admin_audit_list(jsonb,text,text,uuid,text,text,date,date,bigint,integer) TO room_booking_app;
+GRANT UPDATE (recipient_digest, recipient_client_id) ON employees TO room_booking_app;
+
+\getenv mail_password MAIL_DB_PASSWORD
+SELECT format('CREATE ROLE room_booking_mail LOGIN PASSWORD %L', :'mail_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'room_booking_mail')
+\gexec
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT FROM pg_roles WHERE rolname = 'room_booking_mail' AND (
+      NOT rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+      OR oid IN (SELECT member FROM pg_auth_members)
+    )
+  ) THEN
+    RAISE EXCEPTION 'The room_booking_mail role must be a dedicated, unprivileged login';
+  END IF;
+END
+$$;
+GRANT CONNECT ON DATABASE room_booking TO room_booking_mail;
+GRANT USAGE ON SCHEMA public TO room_booking_mail;
+GRANT EXECUTE ON FUNCTION public.claim_booking_email() TO room_booking_mail;
+GRANT EXECUTE ON FUNCTION public.authorize_booking_email(uuid,uuid,text,text) TO room_booking_mail;
+GRANT EXECUTE ON FUNCTION public.finish_booking_email(uuid,uuid,text) TO room_booking_mail;

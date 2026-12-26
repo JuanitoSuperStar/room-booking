@@ -32,7 +32,9 @@ jobs:
           npm run db:migrate
           npm run db:seed
           npm run db:seed
+          docker compose stop booking-mail
           npm run test:db
+          docker compose start booking-mail
           npm run test:admin
       - name: Verify Keycloak and demo sign-in with a fresh volume
         run: node tests/keycloak-smoke.mjs --session-reader
@@ -124,20 +126,24 @@ jobs:
           WHERE item->>'title'='Existing booking' AND status='completed' AND item->>'roomName'='Andes';
           SELECT count(*) FROM room_weekly_windows WHERE room_id = 'room-andes'
             AND weekday BETWEEN 1 AND 5 AND start_minute = 480 AND end_minute = 1080;
+          SELECT count(*) FROM booking_email_jobs;
           SELECT count(*) FROM app_sessions WHERE sid = 'legacy-session-fixture';
           SELECT count(*) FROM oidc_login_attempts WHERE state = 'legacy-attempt-fixture';
           SQL
           )
-          test "$saved" = $'1\n1\n5\n0\n0'
+          test "$saved" = $'1\n1\n5\n0\n0\n0'
           npm run test:db
       - name: Verify full authentication and directory after the upgrade
         run: |
-          docker compose up --build --wait --wait-timeout 150
+          docker compose up --build --wait --wait-timeout 150 app
           node tests/docker-smoke.mjs
           node tests/keycloak-smoke.mjs --session-reader
           npm run test:auth
           npm run build --workspace @room-booking/api
           npm run test:admin
+          APP_ORIGIN=http://localhost:3000 node --env-file=.env.example --require ./apps/api/mail-env.cjs apps/api/dist/mail/main.js &
+          worker=$!
+          trap 'kill "$worker" 2>/dev/null || true' EXIT
           npm run test:admin:live
       - if: failure()
         run: docker compose logs --no-color

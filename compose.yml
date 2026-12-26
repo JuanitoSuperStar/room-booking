@@ -30,6 +30,7 @@ services:
     image: axllent/mailpit:v1.35.1
     ports:
       - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
   keycloak:
     build:
       context: ./infrastructure/keycloak
@@ -111,6 +112,7 @@ services:
     command: ["--no-psqlrc", "--no-password", "--host=db", "--username=room_booking", "--dbname=room_booking", "--file=/config/app-runtime.sql"]
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:-room_booking_dev}
+      MAIL_DB_PASSWORD: ${MAIL_DB_PASSWORD:-room_booking_mail_dev}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-room_booking_app_dev}
     volumes:
       - ./infrastructure/postgres/app-runtime.sql:/config/app-runtime.sql:ro
@@ -146,6 +148,31 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+  booking-mail:
+    build: .
+    command: ["node", "apps/api/dist/mail/main.js"]
+    depends_on:
+      app-db-init:
+        condition: service_completed_successfully
+      keycloak-config:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    environment:
+      PGHOST: db
+      PGDATABASE: room_booking
+      PGUSER: room_booking_mail
+      PGPASSWORD: ${MAIL_DB_PASSWORD:-room_booking_mail_dev}
+      APP_ORIGIN: http://localhost:${APP_PORT:-3000}
+      KEYCLOAK_ISSUER: http://localhost:${KEYCLOAK_PORT:-8080}/realms/room-booking
+      KEYCLOAK_BACKCHANNEL_ORIGIN: http://keycloak:8080
+      KEYCLOAK_SESSION_READER_SECRET: ${KEYCLOAK_SESSION_READER_SECRET:-room_booking_session_reader_dev}
+      SESSION_SECRET: ${SESSION_SECRET:-room_booking_local_session_secret_dev}
+      BOOKING_MAIL_MODE: ${BOOKING_MAIL_MODE:-mailpit}
+      BOOKING_SMTP_HOST: mailpit
+      BOOKING_SMTP_PORT: 1025
+      BOOKING_SMTP_FROM: bookings@example.test
 
 volumes:
   room_booking_data:

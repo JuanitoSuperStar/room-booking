@@ -17,6 +17,9 @@ export const employees = pgTable(
     lastVerifiedSignInAt: timestamp('last_verified_sign_in_at', { withTimezone: true }),
     credentialEmailUntil: timestamp('credential_email_until', { withTimezone: true }),
     emailUncertain: boolean('email_uncertain').default(false).notNull(),
+    recipientClientId: text('recipient_client_id'),
+    recipientDigest: text('recipient_digest'),
+    recipientRevision: integer('recipient_revision').default(0).notNull(),
     directoryRevision: integer('directory_revision').default(0).notNull(),
   },
   (table) => [
@@ -182,6 +185,32 @@ export const notifications = pgTable(
     check('notifications_valid_event', sql`${table.eventType} IN ('BOOKING_CONFIRMED', 'BOOKING_CANCELED', 'BOOKING_RESCHEDULED')`),
   ],
 )
+
+export const bookingEmailJobs = pgTable('booking_email_jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  eventId: uuid('event_id').notNull().references(() => bookingEvents.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id),
+  recipientRevision: integer('recipient_revision').notNull(),
+  channel: text('channel').default('email').notNull(),
+  state: text('state').default('pending').notNull(),
+  attempts: integer('attempts').default(0).notNull(),
+  claimToken: uuid('claim_token'),
+  leaseUntil: timestamp('lease_until', { withTimezone: true }),
+  dueAt: timestamp('due_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+}, table => [
+  check('booking_email_attempt_limit', sql`${table.attempts} BETWEEN 0 AND 4`),
+  check('booking_email_state', sql`${table.state} IN ('pending','claimed','sending','accepted','suppressed','failed','uncertain','expired')`),
+  unique('booking_email_jobs_event_channel').on(table.eventId, table.channel),
+  index('booking_email_jobs_due').on(table.state, table.dueAt),
+])
+
+export const bookingEmailAttempts = pgTable('booking_email_attempts', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  jobId: uuid('job_id').notNull().references(() => bookingEmailJobs.id, { onDelete: 'cascade' }),
+  attempt: integer('attempt').notNull(),
+  state: text('state').notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+})
 
 export const domainCommands = pgTable('domain_commands', {
   actorId: uuid('actor_id').notNull(),
