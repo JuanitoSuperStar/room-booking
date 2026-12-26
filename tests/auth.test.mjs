@@ -1333,10 +1333,6 @@ test('room management binds impact to the actor, room and current reservations, 
   await call(admin, cancelUrl + '?extra=1', 400, 'INVALID_REQUEST', requestCancel)
   await call(admin, cancelUrl, 400, 'INVALID_REQUEST', { ...requestCancel, body: '{"version":1,"version":2,"reason":"Room access restricted"}' })
   await call(admin, cancelUrl, 409, 'ACTION_UNAVAILABLE', requestCancel)
-  if (deactivate.status === 200) {
-    const latest = await call(admin, url, 200)
-    await call(admin, url + '/status', 200, null, write('PUT', { version: latest.version, active: true, reason: 'Repairs completed' }))
-  }
   const future = await call(employee, origin + '/api/bookings', 201, null, book({ ...slot, startTime: '15:00' }))
   const moveTarget = overview + '/' + future.id + '/cancel'
   const cancel = write('POST', { ...command, version: 1 })
