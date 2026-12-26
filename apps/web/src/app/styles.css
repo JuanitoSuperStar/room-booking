@@ -764,3 +764,19 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; min-height: 100dvh;
 @media (max-width: 420px) {
   .workspace .reschedule-form .booking-fields { grid-template-columns: 1fr; }
 }
+
+.workspace .operations-heading { padding: 16px; gap: 12px; flex-wrap: wrap; }
+.workspace .operations-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); align-items: end; }
+.workspace .operations-filters input { min-width: 0; }
+.workspace .operations-list { margin: 0; padding: 0; list-style: none; }
+.workspace .operations-list li { display: grid; grid-template-columns: 1fr 1.2fr auto auto; gap: 14px; padding: 16px; align-items: center; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.workspace .operations-list li div { display: grid; gap: 5px; font-size: 14px; }
+.workspace .operations-list li div span { color: var(--muted); font-size: 13px; }
+.workspace .operations-list .history-status { text-transform: capitalize; }
+.workspace .operation-summary, .workspace .dialog-body code { overflow-wrap: anywhere; }
+.workspace .operation-summary > div { margin-top: 8px; }
+.workspace .operation-summary ul { padding-left: 18px; margin: 6px 0; }
+@media (max-width: 760px) {
+  .workspace .operations-list li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .workspace .operations-list li button { width: 100%; }
+}

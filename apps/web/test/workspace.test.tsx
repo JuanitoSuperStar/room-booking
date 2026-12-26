@@ -32,7 +32,7 @@ after(() => dom.window.close())
 const rooms = [{ id: 'room-andes', name: 'Andes' }, { id: 'room-sajama', name: 'Sajama' }, { id: 'room-tunari', name: 'Tunari' }]
 const employeeId = 'a1b2c3d4-9876-4321-8765-123456789abc'
 const employee = { employeeId, displayName: 'Camila Rojas', roles: ['employee'], permissions: [] }
-const administrator = { ...employee, displayName: 'Office administrator', roles: ['employee', 'administrator'], permissions: ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage'] }
+const administrator = { ...employee, displayName: 'Office administrator', roles: ['employee', 'administrator'], permissions: ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage', 'bookings:read', 'bookings:cancel', 'audit:read'] }
 
 function availability(roomId: string, date: string, closed = false): Availability {
   const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
@@ -216,6 +216,10 @@ test('session retry and safe same-origin return path', async () => {
   assert.equal(window.sessionStorage.getItem('room-booking:return-path'), '/admin/users')
   rememberReturnPath('/ADMIN/Rooms/?q=private')
   assert.equal(readReturnPath(), '/admin/rooms')
+  for (const path of ['/admin/bookings', '/admin/audit']) {
+    rememberReturnPath(path + '?employeeId=private')
+    assert.equal(readReturnPath(), path)
+  }
 })
 
 test('rooms navigation and direct links require administrator access', async () => {
@@ -310,7 +314,7 @@ test('malformed or inconsistent session claims fail closed and the user can retr
   const invalid = [
     { ...administrator, roles: ['employee', 'administrator', 'other'] },
     { ...administrator, permissions: ['users:manage'] },
-    { ...employee, permissions: ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage'] },
+    { ...employee, permissions: ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage', 'bookings:read', 'bookings:cancel', 'audit:read'] },
     { ...administrator, displayName: '' },
   ]
   for (const candidate of invalid) {

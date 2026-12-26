@@ -20,7 +20,7 @@ const actorId = '10000000-0000-4000-8000-000000000001'
 const anaId = '10000000-0000-4000-8000-000000000002'
 const mateoId = '10000000-0000-4000-8000-000000000003'
 const setupId = '10000000-0000-4000-8000-000000000004'
-const administrator = { employeeId: actorId, displayName: 'Valeria Mendoza', roles: ['employee', 'administrator'], permissions: ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage'] }
+const administrator = { employeeId: actorId, displayName: 'Valeria Mendoza', roles: ['employee', 'administrator'], permissions: ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage', 'bookings:read', 'bookings:cancel', 'audit:read'] }
 const employee = { employeeId: actorId, displayName: 'Valeria Mendoza', roles: ['employee'], permissions: [] }
 function person(userId: string, username: string, firstName: string, lastName: string, rest: Partial<DirectoryDetail> = {}): DirectoryDetail {
   return { userId, username, firstName, lastName, email: `${username}@example.test`, emailVerified: true, enabled: true,
