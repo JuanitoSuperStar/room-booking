@@ -3,7 +3,7 @@ import { AUTH_CONFIG, CLIENT_ID, SESSION_READER_CLIENT_ID, type AuthConfig } fro
 import { applicationRoles, accessRole, type AppRole } from './roles'
 
 export type IdentityResult =
-  | { status: 'valid'; roles: AppRole[]; displayName: string; emailVerified: boolean; requiredActions: string[] }
+  | { status: 'valid'; roles: AppRole[]; displayName: string; email?: string; emailVerified: boolean; requiredActions: string[] }
   | { status: 'denied' | 'session-missing' }
 
 type RecordValue = Record<string, unknown>
@@ -143,6 +143,7 @@ export class KeycloakReader {
     }
     return {
       status: 'valid', roles: directRoles, displayName,
+      ...(typeof profile.email === 'string' ? { email: profile.email } : {}),
       emailVerified: profile.emailVerified === true && Array.isArray(actions),
       requiredActions: actions as string[] | undefined ?? [],
     }

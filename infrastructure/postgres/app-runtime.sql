@@ -58,3 +58,4 @@ GRANT EXECUTE ON FUNCTION public.admin_booking_list(jsonb,text,text,uuid,date,da
 GRANT EXECUTE ON FUNCTION public.admin_booking_detail(jsonb,uuid) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.admin_cancel_booking(jsonb,uuid,text,uuid,integer,text) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.admin_audit_list(jsonb,text,text,uuid,text,text,date,date,bigint,integer) TO room_booking_app;
+GRANT UPDATE (recipient_digest) ON employees TO room_booking_app;

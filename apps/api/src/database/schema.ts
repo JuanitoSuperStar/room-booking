@@ -17,6 +17,8 @@ export const employees = pgTable(
     lastVerifiedSignInAt: timestamp('last_verified_sign_in_at', { withTimezone: true }),
     credentialEmailUntil: timestamp('credential_email_until', { withTimezone: true }),
     emailUncertain: boolean('email_uncertain').default(false).notNull(),
+    recipientDigest: text('recipient_digest'),
+    recipientRevision: integer('recipient_revision').default(0).notNull(),
     directoryRevision: integer('directory_revision').default(0).notNull(),
   },
   (table) => [
@@ -182,6 +184,19 @@ export const notifications = pgTable(
     check('notifications_valid_event', sql`${table.eventType} IN ('BOOKING_CONFIRMED', 'BOOKING_CANCELED', 'BOOKING_RESCHEDULED')`),
   ],
 )
+
+export const bookingEmailJobs = pgTable('booking_email_jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  eventId: uuid('event_id').notNull().references(() => bookingEvents.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id),
+  recipientRevision: integer('recipient_revision').notNull(),
+  channel: text('channel').default('email').notNull(),
+  state: text('state').default('pending').notNull(),
+  dueAt: timestamp('due_at', { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+}, table => [
+  unique('booking_email_jobs_event_channel').on(table.eventId, table.channel),
+  index('booking_email_jobs_due').on(table.state, table.dueAt),
+])
 
 export const domainCommands = pgTable('domain_commands', {
   actorId: uuid('actor_id').notNull(),

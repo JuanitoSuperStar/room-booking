@@ -301,6 +301,9 @@ test('session reader distinguishes unavailable provider data from a revoked sess
     }
     if (path.endsWith('/protocol/openid-connect/token')) return send(200, { access_token: 'test-reader-token', expires_in: 60 })
     if (path === userPath) {
+      if (mode === 'verified-profile') return send(200, {
+        id: 'subject', enabled: true, username: 'employee', email: 'employee@example.test', emailVerified: true, requiredActions: [],
+      })
       if (mode === 'null-profile') return send(200, null)
       if (mode === 'removed') return send(404, {})
       return send(200, { id: 'subject', enabled: true, username: 'employee' })
@@ -321,6 +324,10 @@ test('session reader distinguishes unavailable provider data from a revoked sess
   const reader = new KeycloakReader({ issuer, origin: 'http://localhost:3000', sessionReaderSecret: 'local-test-secret' })
   try {
     assert.deepEqual(await reader.read('subject', 'sid'), { status: 'valid', roles: ['employee'], displayName: 'employee', emailVerified: false, requiredActions: [] })
+    mode = 'verified-profile'
+    const profile = await reader.read('subject', 'sid')
+    assert.equal(profile.email, 'employee@example.test')
+    assert.equal(profile.emailVerified, true)
     mode = 'null-profile'
     await assert.rejects(reader.read('subject', 'sid'), /Unexpected identity provider response/)
     mode = 'malformed-session'

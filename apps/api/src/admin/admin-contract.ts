@@ -1,3 +1,4 @@
+import { normalizeEmail } from '../auth/email-address'
 import type { Request } from 'express'
 import type { SessionActor } from '../auth/session-state'
 import { AdminError } from './admin-errors'
@@ -68,15 +69,7 @@ function enumeration<T extends string>(value: unknown, values: readonly T[]): T 
 }
 
 function email(value: unknown) {
-  const address = string(value, 3, 254)
-  const parts = address.split('@')
-  if (parts.length !== 2) invalid()
-  const [local, domain] = parts
-  if (local.length > 64 || !/^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+$/i.test(local) ||
-      local.startsWith('.') || local.endsWith('.') || local.includes('..') ||
-      !domain.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
-      !domain.includes('.')) invalid()
-  return address.toLowerCase()
+  return normalizeEmail(string(value, 3, 254)) ?? invalid()
 }
 
 export function parseDirectoryQuery(value: unknown): DirectoryQuery {
