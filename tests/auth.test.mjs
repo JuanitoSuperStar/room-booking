@@ -1092,7 +1092,7 @@ test('room management binds impact to the actor, room and current reservations, 
   const user = await disposableUser(t, ['employee', 'administrator'])
   const admin = browser(), employee = browser()
   const { employeeId: adminId } = await signInAdministrator(admin, user.username, user.password, 'Room fixture')
-  await signIn(employee, ...accounts[0])
+  const employeeId = await signIn(employee, ...accounts[0])
   const db = new pg.Client({
     host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
     user: 'room_booking', password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
@@ -1308,6 +1308,77 @@ test('room management binds impact to the actor, room and current reservations, 
   const history = await db.query("SELECT action, affected_count FROM domain_audit WHERE target_kind='schedule' AND target_id=$1 ORDER BY created_at", [id])
   assert.deepEqual(history.rows.slice(0, 4).map(row => row.action), ['weekly', 'closure_create', 'closure_update', 'closure_delete'])
   assert.equal(history.rows[1].affected_count, 1)
+  const overview = origin + '/api/admin/bookings'
+  const auditPath = origin + '/api/admin/audit'
+  const adminTarget = overview + '/' + booking.id
+  for (const path of [overview, adminTarget, auditPath, overview + '/%ff']) {
+    await call(browser(), path, 401, 'AUTHENTICATION_REQUIRED')
+    await call(employee, path, 403, 'ADMIN_REQUIRED')
+  }
+  await call(admin, overview + '?status=canceled&status=upcoming', 400, 'INVALID_REQUEST')
+  await call(admin, auditPath + '?area=user&from=2030-02-30', 400, 'INVALID_REQUEST')
+  await call(admin, overview + '/' + randomUUID(), 404, 'BOOKING_NOT_FOUND')
+  const filteredBookings = await call(admin, overview + '?roomId=' + id + '&employeeId=' + employeeId +
+    '&status=canceled&from=' + date + '&to=' + date + '&page=1&pageSize=1', 200)
+  assert.equal(filteredBookings.total, 1)
+  const item = await call(admin, adminTarget, 200)
+  assert.deepEqual(filteredBookings.items, [item])
+  assert.equal(item.roomName, name)
+  assert.ok(!Object.hasOwn(item, 'title'))
+  const cancelUrl = adminTarget + '/cancel'
+  const command = { version: item.version, reason: 'Room access restricted' }
+  const requestCancel = write('POST', command)
+  await call(employee, cancelUrl, 403, 'ADMIN_REQUIRED', requestCancel)
+  await call(admin, cancelUrl, 403, 'INVALID_ORIGIN', { ...requestCancel, headers: { ...requestCancel.headers, Origin: 'https://invalid.example' } })
+  await call(admin, cancelUrl + '?extra=1', 400, 'INVALID_REQUEST', requestCancel)
+  await call(admin, cancelUrl, 400, 'INVALID_REQUEST', { ...requestCancel, body: '{"version":1,"version":2,"reason":"Room access restricted"}' })
+  await call(admin, cancelUrl, 409, 'ACTION_UNAVAILABLE', requestCancel)
+  if (deactivate.status === 200) {
+    const latest = await call(admin, url, 200)
+    await call(admin, url + '/status', 200, null, write('PUT', { version: latest.version, active: true, reason: 'Repairs completed' }))
+  }
+  const future = await call(employee, origin + '/api/bookings', 201, null, book({ ...slot, startTime: '15:00' }))
+  const moveTarget = overview + '/' + future.id + '/cancel'
+  const cancel = write('POST', { ...command, version: 1 })
+  await call(admin, moveTarget, 409, 'STALE_BOOKING', write('POST', { ...command, version: 2 }))
+  const canceled = await call(admin, moveTarget, 200, null, cancel)
+  assert.equal(canceled.status, 'canceled')
+  assert.equal(canceled.version, 2)
+  assert.ok(!Object.hasOwn(canceled, 'title'))
+  assert.deepEqual(await call(admin, moveTarget, 200, null, cancel), canceled)
+  await call(admin, moveTarget, 409, 'IDEMPOTENCY_CONFLICT', write('POST', { version: 1, reason: 'Different reason' }, cancel.headers['Idempotency-Key']))
+  const feed = await call(admin, auditPath + '?area=booking&action=cancel&actorId=' + adminId + '&targetId=' + future.id + '&outcome=completed', 200)
+  assert.equal(feed.total, 1)
+  assert.equal(feed.items[0].reason, command.reason)
+  assert.equal(feed.items[0].summary.afterStatus, 'canceled')
+  assert.ok(!JSON.stringify(feed).includes(slot.title))
+  const notifications = (await inbox()).items.filter(n => n.bookingId === future.id)
+  assert.equal(notifications.length, 2)
+  assert.equal(notifications[0].canceledByAdministration, true)
+  assert.ok(!JSON.stringify(notifications).includes(command.reason))
+  const disabledOwner = await disposableUser(t, ['employee'])
+  const targetClient = browser()
+  await signIn(targetClient, disabledOwner.username, disabledOwner.password)
+  const targetBooking = await call(targetClient, origin + '/api/bookings', 201, null, book({ ...slot, startTime: '16:00' }))
+  assert.equal((await adminRequest('/users/' + disabledOwner.subject, {
+    method: 'PUT', body: JSON.stringify({ enabled: false }),
+  })).status, 204)
+  await call(targetClient, origin + '/api/bookings', 401, 'AUTHENTICATION_REQUIRED')
+  const currentRoom = await call(admin, url, 200)
+  await call(admin, url + '/status', 200, null, disable(await preview(currentRoom.version)))
+  const inactiveCancel = await call(admin, overview + '/' + targetBooking.id + '/cancel', 200, null, write('POST', { ...command, version: 1 }))
+  assert.equal(inactiveCancel.status, 'canceled')
+  const auditFixture = randomUUID()
+  await db.query("INSERT INTO management_audit(id,operation_id,actor_id,target_id,action,event,reason,details) VALUES ($1,$2,$3,NULL,'create','intent','Private note',$4)", [auditFixture, randomUUID(), adminId, { email: 'private@example.test' }])
+  try {
+    const management = await call(admin, auditPath + '?area=user&actorId=' + adminId + '&outcome=intent', 200)
+    const record = management.items.find(event => event.id === auditFixture)
+    assert.equal(record.targetId, null)
+    assert.equal(record.reason, null)
+    assert.ok(!JSON.stringify(record).includes('private@example.test'))
+  } finally {
+    await db.query('DELETE FROM management_audit WHERE id=$1', [auditFixture])
+  }
   await signOut(admin)
   await signOut(employee)
 })

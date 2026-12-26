@@ -26,6 +26,9 @@ export const ROOM_ERRORS = {
   ROOM_NOT_FOUND: [404, 'Room not found.'],
   CLOSURE_NOT_FOUND: [404, 'Closure not found.'],
   CLOSURE_CONFLICT: [409, 'This closure overlaps another closure.'],
+  BOOKING_NOT_FOUND: [404, 'Booking not found.'],
+  BOOKING_STARTED: [409, 'This booking has already started.'],
+  STALE_BOOKING: [409, 'The record has changed. Reload and confirm again.'],
   STALE_ROOM: [409, 'The room has changed. Reload and confirm again.'],
   IMPACT_CHANGED: [409, 'The affected reservations have changed. Preview the impact again.'],
   ACTION_UNAVAILABLE: [409, 'This action is unavailable for the current record.'],
@@ -54,7 +57,7 @@ export function integer(value: unknown, max: number, code: RoomErrorCode = 'INVA
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > max) invalid(code)
   return value
 }
-function queryInt(value: unknown, max: number, code: RoomErrorCode) {
+export function queryInt(value: unknown, max: number, code: RoomErrorCode) {
   if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) invalid(code)
   return integer(Number(value), max, code)
 }

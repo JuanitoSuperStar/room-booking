@@ -18,6 +18,8 @@ const errors: Record<string, string> = {
   INVALID_REQUEST: 'Check the room details and try again.', AUTHENTICATION_REQUIRED: 'Sign in to continue.',
   ADMIN_REQUIRED: 'Administrator access is required.', INVALID_ORIGIN: 'Invalid request origin.', ROOM_NOT_FOUND: 'Room not found.',
   CLOSURE_CONFLICT: 'This closure overlaps an existing closure. Choose another interval.', CLOSURE_NOT_FOUND: 'This closure is no longer available.',
+  BOOKING_NOT_FOUND: 'Booking not found.', STALE_BOOKING: 'The booking changed. Reload and confirm again.',
+  BOOKING_STARTED: 'This booking has already started.',
   STALE_ROOM: 'The room has changed. Reload the details and confirm again.', IMPACT_CHANGED: 'The affected reservations have changed. Preview the impact again.',
   ACTION_UNAVAILABLE: 'This action is unavailable for the current room.', IDEMPOTENCY_CONFLICT: 'The operation key was used for a different request.',
   IDENTITY_UNAVAILABLE: 'Identity verification is unavailable.', TEMPORARILY_UNAVAILABLE: 'The operation could not be confirmed. Retry using the same reference.',
@@ -51,7 +53,7 @@ function room(data: unknown): Room {
     capacity: item.capacity === null ? null : integer(item.capacity, 1, 1000), amenities: item.amenities as Amenity[], active: item.active, version: integer(item.version, 1) }
 }
 function roomPath(id: string) { return `${root}/${encodeURIComponent(id)}` }
-async function request(path: string, expected: number, signal: AbortSignal, init?: RequestInit) {
+export async function request(path: string, expected: number, signal: AbortSignal, init?: RequestInit) {
   signal.throwIfAborted()
   const controller = new AbortController()
   let stop!: (reason: unknown) => void

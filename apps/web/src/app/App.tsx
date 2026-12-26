@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 import { AdminUsers } from '../features/admin/AdminUsers'
+import { AdminOperations } from '../features/admin/AdminOperations'
 import { AdminRooms } from '../features/rooms-admin/AdminRooms'
 import { RoomAvailability } from '../features/availability/RoomAvailability'
 import { Dashboard } from '../features/dashboard/Dashboard'
@@ -42,11 +43,15 @@ function ProtectedWorkspace({ identity, status, checkingSession, onSessionExpire
         <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/notifications" element={<Notifications />} />
+        <Route path="/admin/bookings" element={<></>} />
+        <Route path="/admin/audit" element={<></>} />
         <Route path="/admin/users" element={<></>} />
         <Route path="/admin/rooms/:roomId/schedule" element={<></>} />
         <Route path="/admin/rooms" element={<></>} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
+      <AdminOperations allowed={isAdministrator(identity)} active={!checkingSession}
+        onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} onChanged={refresh} />
       <AdminUsers allowed={isAdministrator(identity)} employeeId={identity.employeeId} visible={adminVisible}
         active={adminVisible && !checkingSession} onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />
       <AdminRooms allowed={isAdministrator(identity)} visible={roomsVisible}

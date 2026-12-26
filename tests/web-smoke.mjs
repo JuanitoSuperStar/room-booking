@@ -7,6 +7,8 @@ const workspaceRoutes = [
   '/notifications',
   '/admin/users',
   '/admin/rooms',
+  '/admin/bookings',
+  '/admin/audit',
   '/admin/rooms/room-andes/schedule',
 ]
 

@@ -1,4 +1,4 @@
-import { Bell, CalendarCheck, CalendarDays, Clock3, DoorOpen, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
+import { ClipboardList, Bell, CalendarCheck, CalendarDays, Clock3, DoorOpen, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, NavLink, useLocation, useMatch } from 'react-router-dom'
 import { Dialog } from '../shared/ui/Dialog'
@@ -52,10 +52,12 @@ export function WorkspaceShell({ identity, status, children }: {
   const usersRoute = !!useMatch('/admin/users')
   const scheduleRoute = !!useMatch('/admin/rooms/:roomId/schedule')
   const roomsRoute = !!useMatch('/admin/rooms') || scheduleRoute
-  const adminRoute = usersRoute || roomsRoute
+  const bookingsRoute = !!useMatch('/admin/bookings')
+  const auditRoute = !!useMatch('/admin/audit')
+  const adminRoute = usersRoute || roomsRoute || bookingsRoute || auditRoute
   const roleLabel = administrator ? 'Administrator' : 'Employee'
   const destination = adminRoute
-    ? administrator ? scheduleRoute ? 'Room schedules' : roomsRoute ? 'Rooms' : 'Users & roles' : 'Access denied'
+    ? administrator ? bookingsRoute ? 'Bookings' : auditRoute ? 'Audit' : scheduleRoute ? 'Room schedules' : roomsRoute ? 'Rooms' : 'Users & roles' : 'Access denied'
     : destinations.find(item => item.path === location.pathname)?.label ?? 'Dashboard'
   const [accountOpen, setAccountOpen] = useState(false)
   const { inbox, loading, failed } = useNotifications()
@@ -79,6 +81,8 @@ export function WorkspaceShell({ identity, status, children }: {
               <p className="workspace-nav-heading">Administration</p>
               <NavLink to="/admin/users" end><UsersRound aria-hidden="true" /> <span>Users &amp; roles</span></NavLink>
               <NavLink to="/admin/rooms"><DoorOpen aria-hidden="true" /> <span>Rooms</span></NavLink>
+              <NavLink to="/admin/bookings" end><CalendarCheck aria-hidden="true" /> <span>Bookings</span></NavLink>
+              <NavLink to="/admin/audit" end><ClipboardList aria-hidden="true" /> <span>Audit</span></NavLink>
             </>
           )}
         </nav>

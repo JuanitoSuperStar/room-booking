@@ -1,6 +1,6 @@
 type EmployeeRole = 'employee'
 type AdministratorRole = 'administrator'
-const adminPermissions = ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage'] as const
+const adminPermissions = ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage', 'bookings:read', 'bookings:cancel', 'audit:read'] as const
 export type WorkspaceIdentity =
   | { employeeId: string; displayName: string; roles: [EmployeeRole]; permissions: [] }
   | { employeeId: string; displayName: string; roles: [EmployeeRole, AdministratorRole]; permissions: [...typeof adminPermissions] }

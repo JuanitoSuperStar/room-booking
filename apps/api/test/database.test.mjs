@@ -327,14 +327,14 @@ async function moveFixture(t, cutoff = false) {
   return { ...fixture, params, id: original.id, verify }
 }
 
-async function waitForMove(params, hold, beforeCommit) {
+async function waitForMove(params, hold, beforeCommit, sql = moveSql) {
   const locker = await pool.connect()
   const mover = await pool.connect()
   try {
     await locker.query('BEGIN')
     await hold(locker)
     const { rows: [{ pid }] } = await mover.query('SELECT pg_backend_pid() AS pid')
-    const waiting = mover.query(moveSql, params).then(result => result.rows[0].booking, error => error)
+    const waiting = mover.query(sql, params).then(result => result.rows[0].booking, error => error)
     await waitForBlockingTransaction(locker, pid)
     await beforeCommit?.(locker)
     await locker.query('COMMIT')
@@ -389,4 +389,146 @@ test('reschedule checks the original start after waiting for its booking lock', 
     client => client.query("SELECT pg_sleep(greatest(0, extract(epoch FROM starts_at-clock_timestamp()) + 0.05)) FROM bookings WHERE id=$1", [id]))
   assert.equal(result.message, 'BOOKING_STARTED')
   await verify(0)
+})
+
+test('administrative cancellation preserves private titles, records one actor event and replays once', async t => {
+  const { actor, otherActor, roomId, otherEmployeeId } = await createBookingFixtures(t)
+  actor.role = 'administrator'
+  await pool.query("UPDATE employees SET access_role='administrator' WHERE id=$1", [actor.employeeId])
+  await pool.query('UPDATE app_sessions SET sess=$2 WHERE sid=$1',
+    [actor.sessionId, { ...actor, verified: true, assurance: '2', roles: ['employee', 'administrator'] }])
+  const { rows: [{ id }] } = await pool.query(`INSERT INTO bookings(room_id,employee_id,starts_at,ends_at,title)
+    VALUES ($1,$2,'2030-01-07 10:00-04','2030-01-07 10:30-04','Private topic') RETURNING id`, [roomId, otherEmployeeId])
+  await pool.query('UPDATE rooms SET active=false WHERE id=$1', [roomId])
+  await pool.query('UPDATE employees SET access_blocked=true WHERE id=$1', [otherEmployeeId])
+  const detail = subject => pool.query('SELECT public.admin_booking_detail($1,$2) AS data', [subject,id])
+  await assert.rejects(detail(otherActor), { message: 'AUTHENTICATION_REQUIRED' })
+  const { rows: [{ data: before }] } = await detail(actor)
+  assert.equal(before.status, 'upcoming')
+  assert.ok(!Object.hasOwn(before, 'title'))
+  const params = [actor, randomUUID(), 'f'.repeat(64), id, 1, 'Room maintenance']
+  const cancel = () => pool.query('SELECT public.admin_cancel_booking($1,$2,$3,$4,$5,$6) AS data', params)
+  const [first, replay] = await Promise.all([cancel(), cancel()])
+  assert.deepEqual(first.rows, replay.rows)
+  assert.equal(first.rows[0].data.status, 'canceled')
+  assert.equal(first.rows[0].data.version, 2)
+  const { rows: events } = await pool.query(`SELECT e.actor_id,e.actor_kind,e.canceled_by_administration
+    FROM booking_events e JOIN notifications n ON n.event_id=e.id
+    WHERE e.booking_id=$1 AND e.type='BOOKING_CANCELED'`, [id])
+  assert.deepEqual(events, [{ actor_id: actor.employeeId, actor_kind: 'administrator', canceled_by_administration: true }])
+  const { rows: [{ data: audit }] } = await pool.query(`SELECT public.admin_audit_list(
+    $1,'booking','cancel',$2,$3,'completed',NULL,NULL,1,20) AS data`, [actor, actor.employeeId, id])
+  assert.equal(audit.total, 1)
+  assert.equal(audit.items[0].summary.beforeStatus, 'upcoming')
+  assert.ok(!JSON.stringify([audit, first.rows]).includes('Private topic'))
+  params[1] = randomUUID()
+  await assert.rejects(cancel(), { message: 'ACTION_UNAVAILABLE' })
+})
+
+test('user audit shows completed email changes without exposing addresses or treating intentions as changes', async t => {
+  const { actor, otherEmployeeId } = await createBookingFixtures(t)
+  actor.role = 'administrator'
+  await pool.query("UPDATE employees SET access_role='administrator' WHERE id=$1", [actor.employeeId])
+  await pool.query('UPDATE app_sessions SET sess=$2 WHERE sid=$1',
+    [actor.sessionId, { ...actor, verified: true, assurance: '2', roles: ['employee', 'administrator'] }])
+  t.after(() => pool.query('DELETE FROM management_audit WHERE actor_id=$1', [actor.employeeId]))
+  const address = 'private@example.test'
+  const details = { fields: ['email', 'emailVerified', 'requiredActions'], email: address }
+  await pool.query(`INSERT INTO management_audit(operation_id,actor_id,target_id,action,event,reason,details)
+    VALUES ($1,$2,NULL,'create','intent',NULL,NULL),
+      ($3,$2,$4,'profile','completion',$5,$6),
+      ($7,$2,$4,'profile','failure',$5,$6),
+      ($8,$2,$4,'create','completion',$5,$6),
+      ($9,$2,$4,$5,$5,$5,$6),
+      ($10,$2,$4,'profile','recovery',NULL,NULL)`,
+    [randomUUID(), actor.employeeId, randomUUID(), otherEmployeeId, address, details, randomUUID(), randomUUID(), randomUUID(), randomUUID()])
+  const { rows: [{ data }] } = await pool.query(`SELECT public.admin_audit_list(
+    $1,'user',NULL,$2,NULL,NULL,NULL,NULL,1,20) AS data`, [actor, actor.employeeId])
+  assert.equal(data.total, 6)
+  assert.equal(data.items.find(item => item.action === 'redacted').outcome, 'redacted')
+  assert.ok(!Object.hasOwn(data.items.find(item => item.outcome === 'recovery').summary, 'emailChanged'))
+  assert.equal(data.items.find(item => item.outcome === 'intent').targetId, null)
+  assert.deepEqual(data.items.filter(item => item.summary.emailChanged).map(item => [item.action, item.outcome]),
+    [['profile', 'completed']])
+  assert.ok(!JSON.stringify(data).includes(address))
+})
+
+const adminCancelSql = 'SELECT public.admin_cancel_booking($1,$2,$3,$4,1,$5) AS booking'
+
+async function adminCancelFixture(t, cutoff = false) {
+  const fixture = await moveFixture(t, cutoff)
+  const { otherActor: admin, id } = fixture
+  admin.role = 'administrator'
+  await pool.query("UPDATE employees SET access_role='administrator' WHERE id=$1", [admin.employeeId])
+  await pool.query('UPDATE app_sessions SET sess=$2 WHERE sid=$1',
+    [admin.sessionId, { ...admin, verified: true, assurance: '2', roles: ['employee', 'administrator'] }])
+  t.after(async () => {
+    await pool.query('DELETE FROM domain_audit WHERE actor_id=$1', [admin.employeeId])
+    await pool.query('DELETE FROM domain_commands WHERE actor_id=$1', [admin.employeeId])
+  })
+  const params = [admin, randomUUID(), 'b'.repeat(64), id, 'Room maintenance']
+  const verifyRollback = async () => {
+    await fixture.verify(0)
+    const { rows: [counts] } = await pool.query(`SELECT
+      (SELECT count(*)::int FROM domain_audit WHERE actor_id=$1) AS audits,
+      (SELECT count(*)::int FROM domain_commands WHERE actor_id=$1) AS commands`, [admin.employeeId])
+    assert.deepEqual(counts, { audits: 0, commands: 0 })
+  }
+  return { ...fixture, admin, params, verifyRollback }
+}
+
+test('administrative cancellation rechecks the actor after a pending demotion or session expiry', async t => {
+  for (const change of ['demotion', 'expiry']) {
+    const { admin, params, verifyRollback } = await adminCancelFixture(t)
+    const result = await waitForMove(params, async client => {
+      if (change === 'demotion') {
+        await client.query("UPDATE employees SET access_role='employee',access_generation=access_generation+1 WHERE id=$1", [admin.employeeId])
+      } else {
+        await client.query("UPDATE app_sessions SET expire=clock_timestamp()-interval '1 second' WHERE sid=$1", [admin.sessionId])
+      }
+    }, undefined, adminCancelSql)
+    assert.equal(result.message, 'AUTHENTICATION_REQUIRED')
+    await verifyRollback()
+  }
+})
+
+test('administrative cancellation rolls back after the start passes during a booking lock wait', async t => {
+  const { id, params, verifyRollback } = await adminCancelFixture(t, true)
+  const result = await waitForMove(params, client => client.query('SELECT id FROM bookings WHERE id=$1 FOR UPDATE', [id]),
+    client => client.query("SELECT pg_sleep(greatest(0, extract(epoch FROM starts_at-clock_timestamp()) + 0.05)) FROM bookings WHERE id=$1", [id]),
+    adminCancelSql)
+  assert.equal(result.message, 'BOOKING_STARTED')
+  await verifyRollback()
+})
+
+test('administrative cancellation waits for the target employee lock used by directory changes', async t => {
+  const { employeeId, params } = await adminCancelFixture(t)
+  const count = async client => (await client.query('SELECT public.employee_future_booking_count($1) AS total', [employeeId])).rows[0].total
+  const result = await waitForMove(params, client => client.query('SELECT id FROM employees WHERE id=$1 FOR UPDATE', [employeeId]),
+    async client => assert.equal(await count(client), 1), adminCancelSql)
+  assert.equal(result.status, 'canceled')
+  assert.equal(await count(pool), 0)
+})
+
+test('administrator projections require scoped grants while helpers and private tables remain restricted', async () => {
+  const { rows } = await pool.query(`SELECT proname, prosecdef, proconfig,
+    has_function_privilege('room_booking_app',p.oid,'EXECUTE') AS allowed,
+    EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+      WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='public' AND proname IN ('admin_booking_list','admin_booking_detail','admin_cancel_booking',
+      'admin_audit_list','admin_booking_rows','audit_week')`)
+  assert.equal(rows.length, 6)
+  for (const row of rows) {
+    const entry = row.proname.startsWith('admin_') && row.proname !== 'admin_booking_rows'
+    assert.equal(row.allowed, entry)
+    assert.equal(row.prosecdef, entry)
+    assert.equal(row.public_execute, false)
+    assert.ok(row.proconfig.includes('search_path=pg_catalog, pg_temp'))
+  }
+  const { rows: [grants] } = await pool.query(`SELECT
+    has_table_privilege('room_booking_app','public.domain_audit','SELECT,INSERT,UPDATE,DELETE') AS domain_access,
+    has_table_privilege('room_booking_app','public.management_audit','SELECT,UPDATE,DELETE') AS management_access,
+    has_column_privilege('room_booking_app','public.bookings','title','SELECT') AS title_access`)
+  assert.deepEqual(grants, { domain_access: false, management_access: false, title_access: false })
 })
