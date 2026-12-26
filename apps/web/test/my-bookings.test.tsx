@@ -379,3 +379,88 @@ test('history rejects inaccessible details and refreshes both views after cancel
   await screen.findByText('Sajama', { selector: 'option' })
   assert.equal(screen.queryByRole('button', { name: 'Details for Planning meeting' }), null)
 })
+
+test('rescheduling reuses owned slots, preserves a conflicting draft and retries an uncertain write with the same key', async () => {
+  const state = mockApi()
+  const fallback = globalThis.fetch
+  const writes: { key: string | null; body: string }[] = []
+  globalThis.fetch = async (input, init) => {
+    const path = String(input)
+    if (path.endsWith('/' + first.id)) return Response.json({ ...first, version: 1, allowedActions: ['cancel', 'reschedule'] })
+    if (path.endsWith('/reschedule')) {
+      writes.push({ key: new Headers(init?.headers).get('Idempotency-Key'), body: String(init?.body) })
+      if (writes.length === 1) return Response.json({ code: 'BOOKING_CONFLICT', message: 'Slot taken' }, { status: 409 })
+      if (writes.length === 2) throw new Error('Lost response')
+      const updated = { ...first, startTime: '10:30', endTime: '11:30', version: 2 }
+      state.bookings = [updated, second]
+      return Response.json(updated)
+    }
+    return fallback(input, init)
+  }
+  show('/bookings?booking=' + first.id)
+  fireEvent.click(await screen.findByRole('button', { name: 'Reschedule' }))
+  const start = await screen.findByLabelText('New start') as HTMLSelectElement
+  await waitFor(() => assert.equal(start.disabled, false))
+  assert.equal((within(start).getByText('10:30') as HTMLOptionElement).disabled, false)
+  fireEvent.change(start, { target: { value: '10:30' } })
+  const confirm = async () => {
+    fireEvent.click(await screen.findByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm reschedule' }))
+  }
+  await confirm()
+  await screen.findByText('Slot taken')
+  assert.equal(start.value, '10:30')
+  await confirm()
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry same request' }))
+  await screen.findByText('Booking rescheduled.')
+  assert.equal(writes.length, 3)
+  assert.ok(writes[0].key)
+  assert.notEqual(writes[0].key, writes[1].key)
+  assert.deepEqual(writes[1], writes[2])
+  assert.deepEqual(JSON.parse(writes[2].body), { version: 1, roomId: first.roomId, date: first.date, startTime: '10:30', durationMinutes: 60 })
+})
+
+test('a moved reservation cannot release stale occupied slots in the picker', async () => {
+  mockApi()
+  const fallback = globalThis.fetch
+  let reads = 0
+  globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith('/' + first.id)) {
+      reads++
+      const current = reads === 1 ? first : { ...first, startTime: '14:00', endTime: '15:00' }
+      return Response.json({ ...current, version: reads === 1 ? 1 : 2, allowedActions: ['cancel', 'reschedule'] })
+    }
+    return fallback(input, init)
+  }
+  show('/bookings?booking=' + first.id)
+  fireEvent.click(await screen.findByRole('button', { name: 'Reschedule' }))
+  await screen.findByText(/The reservation changed/)
+  const start = screen.getByLabelText('New start') as HTMLSelectElement
+  assert.ok(start.disabled)
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => assert.equal(start.disabled, false))
+  assert.ok((within(start).getByText('10:30') as HTMLOptionElement).disabled)
+})
+
+test('a failed availability read and inactive destination retain the selected room and block confirmation', async () => {
+  mockApi()
+  const fallback = globalThis.fetch
+  let inactive = false
+  globalThis.fetch = async (input, init) => {
+    const path = String(input)
+    if (path.endsWith('/' + first.id)) return Response.json({ ...first, version: 1, allowedActions: ['cancel', 'reschedule'] })
+    if (path === '/api/rooms' && inactive) return Response.json(rooms.filter(room => room.id !== first.roomId))
+    if (path.includes('/availability?')) return new Response(null, { status: 503 })
+    return fallback(input, init)
+  }
+  show('/bookings?booking=' + first.id)
+  fireEvent.click(await screen.findByRole('button', { name: 'Reschedule' }))
+  await screen.findByText(/Unable to load availability/)
+  inactive = true
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByText('Choose an active destination room.')
+  const room = screen.getByLabelText('Destination room') as HTMLSelectElement
+  assert.equal(room.value, first.roomId)
+  assert.ok(room.selectedOptions[0].disabled)
+  assert.ok((screen.getByRole('button', { name: 'Confirm reschedule' }) as HTMLButtonElement).disabled)
+})

@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { RescheduleForm } from './RescheduleForm'
 import { Dialog } from '../../shared/ui/Dialog'
 import { SessionExpired } from '../availability/availability'
 import { bookingDateLabel, bookingTitle, BookingRequestError, cancelBooking, type UpcomingBooking } from './booking'
 
-export function BookingDetailsDialog({ booking, upcoming, checking, failed, onClose, onCanceled, onRefresh, onSessionExpired, fallbackFocusRef, children }: {
+export function BookingDetailsDialog({ booking, upcoming, checking, failed, onClose, onRescheduled, onCanceled, onRefresh, onSessionExpired, fallbackFocusRef, children }: {
   children?: ReactNode
   booking: UpcomingBooking
   upcoming: boolean
   checking: boolean
   failed: boolean
   onClose: () => void
+  onRescheduled: () => void
   onCanceled: (booking: UpcomingBooking) => void
   onRefresh: () => void
   onSessionExpired: () => void
   fallbackFocusRef: RefObject<HTMLElement | null>
 }) {
+  const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -51,7 +54,9 @@ export function BookingDetailsDialog({ booking, upcoming, checking, failed, onCl
   }
 
   return (
-    <Dialog open title={confirm ? 'Cancel this reservation?' : 'Booking details'} onClose={onClose} closeDisabled={submitting} fallbackFocusRef={fallbackFocusRef}>
+    <Dialog open title={editing ? 'Reschedule booking' : confirm ? 'Cancel this reservation?' : 'Booking details'} onClose={onClose} closeDisabled={submitting} fallbackFocusRef={fallbackFocusRef}>
+      {editing ? <RescheduleForm booking={booking} onClose={() => setEditing(false)} onLock={setSubmitting}
+        onSaved={onRescheduled} onRefresh={onRefresh} onSessionExpired={onSessionExpired} /> : <>
       <div className="dialog-body">
         <div className="booking-details-summary">
           <h3>{bookingTitle(booking)}</h3>
@@ -75,10 +80,12 @@ export function BookingDetailsDialog({ booking, upcoming, checking, failed, onCl
         ) : (
           <>
             <button className="quiet" type="button" onClick={onClose}>Close</button>
+            <button className="primary" type="button" disabled={!canCancel} onClick={() => setEditing(true)}>Reschedule</button>
             <button className="destructive" type="button" disabled={!canCancel} onClick={() => { setError(''); setConfirm(true) }}>Cancel booking</button>
           </>
         )}
       </div>
+      </>}
     </Dialog>
   )
 }

@@ -295,3 +295,98 @@ test('an expired schedule preview cannot commit and competing edits share the ro
   assert.equal((await pool.query('SELECT version FROM rooms WHERE id=$1', [roomId])).rows[0].version, 2)
   assert.equal((await pool.query('SELECT * FROM room_weekly_windows WHERE room_id=$1', [roomId])).rowCount, 0)
 })
+
+const moveSql = 'SELECT public.reschedule_employee_booking($1,$2,$3,$4,1,$5,$6,$7,30) AS booking'
+
+async function moveFixture(t, cutoff = false) {
+  const fixture = await createBookingFixtures(t)
+  const { actor, employeeId, roomId, otherRoomId } = fixture
+  const { rows: [original] } = cutoff
+    ? await pool.query(`INSERT INTO bookings (room_id,employee_id,starts_at,ends_at)
+        SELECT $1,$2,start,start+interval '30 minutes' FROM (SELECT clock_timestamp()+interval '2 seconds' AS start) times
+        RETURNING id`, [roomId, employeeId])
+    : await insertBooking(pool, roomId, employeeId, '09:00', '09:30')
+  const { rows: [confirmation] } = await pool.query(
+    'UPDATE notifications SET read_at=clock_timestamp() WHERE booking_id=$1 RETURNING id,read_at', [original.id])
+  const params = [actor, randomUUID(), 'a'.repeat(64), original.id, otherRoomId, '2030-01-07', '10:00']
+  const verify = async (expected, canceled = false) => {
+    const { rows: [state] } = await pool.query(`SELECT room_id,version,canceled_at,
+      (SELECT count(*)::int FROM domain_commands WHERE actor_id=$2) AS receipts,
+      (SELECT count(*)::int FROM booking_events WHERE booking_id=$1) AS events,
+      (SELECT count(*)::int FROM notifications WHERE booking_id=$1) AS notifications
+      FROM bookings WHERE id=$1`, [original.id, employeeId])
+    assert.equal(state.room_id, expected ? otherRoomId : roomId)
+    assert.equal(!!state.canceled_at, canceled)
+    assert.equal(state.receipts, expected)
+    assert.equal(state.version, 1 + expected + Number(canceled))
+    assert.equal(state.events, state.version)
+    assert.equal(state.notifications, state.version)
+    const { rows } = await pool.query('SELECT id,read_at FROM notifications WHERE id=$1', [confirmation.id])
+    assert.deepEqual(rows, [confirmation])
+  }
+  return { ...fixture, params, id: original.id, verify }
+}
+
+async function waitForMove(params, hold, beforeCommit) {
+  const locker = await pool.connect()
+  const mover = await pool.connect()
+  try {
+    await locker.query('BEGIN')
+    await hold(locker)
+    const { rows: [{ pid }] } = await mover.query('SELECT pg_backend_pid() AS pid')
+    const waiting = mover.query(moveSql, params).then(result => result.rows[0].booking, error => error)
+    await waitForBlockingTransaction(locker, pid)
+    await beforeCommit?.(locker)
+    await locker.query('COMMIT')
+    return await waiting
+  } finally {
+    await locker.query('ROLLBACK')
+    locker.release()
+    mover.release()
+  }
+}
+
+test('reschedule waits for a cancellation and rolls back its command and event', async t => {
+  const { actor, id, params, verify } = await moveFixture(t)
+  const result = await waitForMove(params, client => client.query('SELECT public.cancel_employee_booking($1,$2)', [actor, id]))
+  assert.equal(result.message, 'STALE_BOOKING')
+  await verify(0, true)
+})
+
+test('reschedule rechecks the destination after a concurrent closure', async t => {
+  const { otherRoomId, params, verify } = await moveFixture(t)
+  const result = await waitForMove(params, async client => {
+    await client.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [otherRoomId])
+    await client.query(`INSERT INTO room_closures(room_id,date,start_minute,end_minute,kind,reason)
+      VALUES($1,'2030-01-07',600,630,'maintenance','Display repair')`, [otherRoomId])
+  })
+  assert.equal(result.message, 'ROOM_CLOSED')
+  await verify(0)
+})
+
+test('reschedule preserves the original when a competing creation commits first', async t => {
+  const { otherActor, otherRoomId, params, verify } = await moveFixture(t)
+  const result = await waitForMove(params, client => client.query(
+    "SELECT public.create_employee_booking($1,$2,'2030-01-07','10:00',30,NULL)", [otherActor, otherRoomId]))
+  assert.equal(result.code, '23P01')
+  await verify(0)
+})
+
+test('same-key reschedules replay one receipt and preserve the confirmation read timestamp', async t => {
+  const { params, verify } = await moveFixture(t)
+  const result = await waitForMove(params, async client => {
+    const { rows: [saved] } = await client.query(moveSql, params)
+    assert.equal(saved.booking.version, 2)
+  })
+  assert.equal(result.version, 2)
+  assert.deepEqual(result, (await pool.query(moveSql, params)).rows[0].booking)
+  await verify(1)
+})
+
+test('reschedule checks the original start after waiting for its booking lock', async t => {
+  const { id, params, verify } = await moveFixture(t, true)
+  const result = await waitForMove(params, client => client.query('SELECT id FROM bookings WHERE id=$1 FOR UPDATE', [id]),
+    client => client.query("SELECT pg_sleep(greatest(0, extract(epoch FROM starts_at-clock_timestamp()) + 0.05)) FROM bookings WHERE id=$1", [id]))
+  assert.equal(result.message, 'BOOKING_STARTED')
+  await verify(0)
+})

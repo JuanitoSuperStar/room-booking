@@ -1,11 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Req, UseGuards } from '@nestjs/common'
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import type { Request } from 'express'
 import { SESSION_SECURITY_SCHEME } from '../auth/auth-openapi'
 import { BookingGuard } from './booking-guard'
-import { parseBooking, parseBookingId, parseHistory } from './booking'
+import { parseBooking, parseBookingId, parseHistory, parseReschedule } from './booking'
 import { BookingsRepository } from './bookings.repository'
-import { ApiHistory } from './history-openapi'
+import { bookingError } from './booking-errors'
+import { ApiHistory, ApiReschedule } from './history-openapi'
 import { ApiCancelBooking, ApiCreateBooking, ApiListBookings } from './bookings-openapi'
 
 @ApiTags('Bookings')
@@ -37,6 +38,15 @@ export class BookingsController {
   @ApiHistory('detail')
   detail(@Req() req: Request, @Param('bookingId') id: string) {
     return this.bookings.detail(req.roomBookingActor!, parseBookingId(id))
+  }
+
+  @Put(':bookingId/reschedule')
+  @ApiReschedule()
+  reschedule(@Req() req: Request, @Param('bookingId') id: string, @Body() body: unknown) {
+    const keys = req.rawHeaders.filter((header, i) => i % 2 === 0 && header.toLowerCase() === 'idempotency-key')
+    if (keys.length !== 1) throw bookingError('INVALID_BOOKING')
+    const key = parseBookingId(req.get('Idempotency-Key') ?? '')
+    return this.bookings.reschedule(req.roomBookingActor!, key, parseBookingId(id).toLowerCase(), parseReschedule(body))
   }
 
   @Delete(':bookingId')

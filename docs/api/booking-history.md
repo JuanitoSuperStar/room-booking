@@ -11,7 +11,7 @@ const { items, page, pageSize, total } = await response.json()
 
 All filters are optional. Use a stable `roomId`, an inclusive Bolivia start date `from` or `to` in YYYY-MM-DD format, and one status. The default page is 1 with 20 items. Page size ranges from 1 through 100. Rows sort by start and ID descending. The total and page share a database snapshot.
 
-Cancellation takes priority. At the database reference time, `upcoming` means before the start, `in_progress` means from start until end, and `completed` means at or after the end. Only upcoming reservations offer `cancel`.
+Cancellation takes priority. At the database reference time, `upcoming` means before the start, `in_progress` means from start until end, and `completed` means at or after the end. Only upcoming reservations offer `cancel` and `reschedule`.
 
 ```json
 {
@@ -50,3 +50,24 @@ Cancellation takes priority. At the database reference time, `upcoming` means be
 - 503 `IDENTITY_UNAVAILABLE` or `TEMPORARILY_UNAVAILABLE` for identity or database failures.
 
 The existing `GET /api/bookings` remains the upcoming-only list.
+
+## Reschedule an owned reservation
+
+```js
+const key = crypto.randomUUID()
+const response = await fetch('/api/bookings/1f67f1fc-77ea-414f-abad-31c0820cfddb/reschedule', {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+  body: JSON.stringify({ version: 1, roomId: 'room-sajama', date: '2030-01-09', startTime: '14:00', durationMinutes: 60 })
+})
+```
+
+Send all five fields with the current version and exact application Origin. The destination must be active, future and open throughout the proposed interval. An inactive original room is eligible for a move. The original interval may overlap the proposal. A successful response is HTTP 200 with the updated history item, including the same ID and title and an incremented version. One change event and one inbox notification commit atomically.
+
+Retry an uncertain response with the identical key and payload. A successful replay returns the original receipt. For a changed request use a new key. A rejected change leaves the original intact.
+
+- 400 `INVALID_BOOKING` covers malformed inputs, unchanged intervals and past destinations.
+- 401 `AUTHENTICATION_REQUIRED` and 403 `INVALID_ORIGIN` enforce session and origin.
+- 404 `BOOKING_NOT_FOUND` covers missing or foreign reservations. `ROOM_NOT_FOUND` covers missing destinations.
+- 409 `STALE_BOOKING`, `BOOKING_STARTED`, `ACTION_UNAVAILABLE`, `ROOM_INACTIVE`, `ROOM_CLOSED`, `BOOKING_CONFLICT` or `IDEMPOTENCY_CONFLICT` requires a fresh review of the reservation or destination.
+- 503 `IDENTITY_UNAVAILABLE` or `TEMPORARILY_UNAVAILABLE` allows retry with the original reference.

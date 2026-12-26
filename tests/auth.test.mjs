@@ -696,6 +696,7 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
   const otherRoomId = roomId + '-other'
   t.after(async () => {
     try {
+      await admin.query('DELETE FROM domain_commands WHERE target_id IN (SELECT id::text FROM bookings WHERE room_id IN ($1,$2))', [roomId, otherRoomId])
       await admin.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
       await admin.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
     } finally {
@@ -774,7 +775,7 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
   assert.deepEqual(page.items[0].allowedActions, [])
   const upcoming = await (await first.visit(history + '?roomId=' + roomId + '&status=upcoming&from=' + date + '&to=' + date)).json()
   assert.deepEqual(upcoming.items.map(item => item.id), [ownLate.id])
-  assert.deepEqual(upcoming.items[0].allowedActions, ['cancel'])
+  assert.deepEqual(upcoming.items[0].allowedActions, ['cancel', 'reschedule'])
   const detail = await (await first.visit(endpoint + '/' + pastId)).json()
   assert.equal(detail.status, 'in_progress')
   assert.equal(detail.events[0].current.roomName, 'Management room')
@@ -837,6 +838,50 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
   schedule = await (await first.visit(availabilityUrl)).json()
   assert.equal(schedule.slots.find(slot => slot.startTime === '11:00').status, 'occupied')
 
+  const movable = await create(first, roomId, '14:00', 'Private reschedule')
+  const move = (client, patch = {}, key = randomUUID(), id = movable.id) => client.visit(endpoint + '/' + id + '/reschedule', {
+    method: 'PUT', headers: { Origin: origin, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify({ version: 1, roomId, date, startTime: '14:00', durationMinutes: 60, ...patch }),
+  })
+  await error(await move(browser()), 401, 'AUTHENTICATION_REQUIRED')
+  await error(await move(second), 404, 'BOOKING_NOT_FOUND')
+  await error(await move(first, { title: 'Changed' }), 400, 'INVALID_BOOKING')
+  await error(await move(first, {}, 'bad-key'), 400, 'INVALID_BOOKING')
+  await error(await move(first, { durationMinutes: 30 }), 400, 'INVALID_BOOKING')
+  await error(await move(first, { startTime: '07:30' }), 409, 'ROOM_CLOSED')
+  await error(await move(first, { startTime: '11:00' }), 409, 'BOOKING_CONFLICT')
+  await error(await move(first, {}, randomUUID(), pastId), 409, 'BOOKING_STARTED')
+  await error(await move(first, { version: 2 }, randomUUID(), canceledId), 409, 'ACTION_UNAVAILABLE')
+  assert.equal((await list(first)).find(b => b.id === movable.id).endTime, '14:30')
+  const key = randomUUID()
+  const firstMove = await move(first, {}, key)
+  assert.equal(firstMove.status, 200)
+  const moved = await firstMove.json()
+  assert.equal(moved.version, 2)
+  assert.equal(moved.title, movable.title)
+  assert.equal(moved.endTime, '15:00')
+  await error(await move(first, { startTime: '15:00' }, key), 409, 'IDEMPOTENCY_CONFLICT')
+  await error(await move(first), 409, 'STALE_BOOKING')
+  const updates = await Promise.all(['15:00', '16:00'].map(startTime => move(first, { version: 2, startTime, roomId: otherRoomId })))
+  assert.deepEqual(updates.map(response => response.status).sort(), [200, 409])
+  assert.equal((await updates.find(response => response.status === 409).json()).code, 'STALE_BOOKING')
+  assert.deepEqual(await (await move(first, {}, key)).json(), moved)
+  const details = await (await first.visit(endpoint + '/' + movable.id)).json()
+  assert.equal(details.version, 3)
+  assert.deepEqual(details.events.map(event => event.type), ['BOOKING_CONFIRMED', 'BOOKING_RESCHEDULED', 'BOOKING_RESCHEDULED'])
+  assert.equal(details.events[2].previous.endTime, '15:00')
+  assert.equal(details.events[2].current.roomId, otherRoomId)
+  const inbox = await (await first.visit(origin + '/api/notifications')).json()
+  const changes = inbox.items.filter(item => item.bookingId === movable.id)
+  assert.equal(changes.length, 3)
+  assert.equal(changes[0].previous.endTime, '15:00')
+  assert.equal(changes[1].previous.endTime, '14:30')
+  assert.equal(changes[2].endTime, '14:30')
+  assert.ok(!JSON.stringify(changes).includes(movable.title))
+  const receipts = await admin.query('SELECT receipt FROM domain_commands WHERE target_id=$1', [movable.id])
+  assert.equal(receipts.rowCount, 2)
+  assert.ok(receipts.rows.every(row => !Object.hasOwn(row.receipt, 'title')))
+
   const runtime = new pg.Client({
     host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
     user: 'room_booking_app', password: process.env.APP_DB_PASSWORD ?? 'room_booking_app_dev',
@@ -864,10 +909,10 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
                        WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_revoked
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public' AND p.proname IN ('employee_upcoming_bookings', 'cancel_employee_booking',
-      'employee_booking_history', 'employee_history_rooms', 'employee_booking_detail')
+      'employee_booking_history', 'employee_history_rooms', 'employee_booking_detail', 'reschedule_employee_booking')
     ORDER BY p.proname
   `)
-  assert.equal(rows.length, 5)
+  assert.equal(rows.length, 6)
   assert.ok(rows.every(row => row.prosecdef && row.public_revoked && row.proconfig.includes('search_path=pg_catalog, pg_temp')))
   await signOut(first)
   await error(await first.visit(endpoint), 401, 'AUTHENTICATION_REQUIRED')
@@ -946,7 +991,7 @@ test('the notification inbox is private, persistent and updated exactly once per
   const otherEvent = other.items.find(item => item.bookingId === otherBooking.id)
   assert.deepEqual(ownEvent, {
     id: ownEvent.id, bookingId: ownBooking.id, type: 'BOOKING_CONFIRMED',
-    createdAt: ownEvent.createdAt, readAt: null, roomName: 'Notifications room',
+    createdAt: ownEvent.createdAt, readAt: null, roomId, roomLocation: null, roomName: 'Notifications room',
     date, startTime: '10:00', endTime: '10:30',
   })
   assert.equal(own.unreadCount, firstBefore.unreadCount + 1)

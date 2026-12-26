@@ -62,8 +62,8 @@ function Timeline({ detail }: { detail: Detail }) {
   </section>
 }
 
-export function BookingHistory({ onSessionExpired, onCanceled, onChanged }: {
-  onSessionExpired: () => void; onCanceled: (booking: UpcomingBooking) => void; onChanged: () => void
+export function BookingHistory({ onSessionExpired, onCanceled, onRescheduled, onChanged }: {
+  onRescheduled: () => void; onSessionExpired: () => void; onCanceled: (booking: UpcomingBooking) => void; onChanged: () => void
 }) {
   const [filters, setFilters] = useState(initial)
   const [page, setPage] = useState(1)
@@ -138,10 +138,11 @@ export function BookingHistory({ onSessionExpired, onCanceled, onChanged }: {
         <button className="quiet" disabled={page * result.pageSize >= result.total} onClick={() => setPage(page + 1)}>Next page</button>
       </div>}
     </>}
-    {booking && <BookingDetailsDialog key={booking.id + ':' + booking.version} booking={booking}
+    {booking && <BookingDetailsDialog key={booking.id} booking={booking}
       upcoming={booking.allowedActions.includes('cancel')} checking={!!detail?.loading} failed={!!detail?.error}
       onSessionExpired={onSessionExpired} fallbackFocusRef={heading} onClose={() => setSelected('')}
       onRefresh={() => { refresh(); onChanged() }}
+      onRescheduled={() => { setSelected(''); refresh(); onRescheduled() }}
       onCanceled={item => { setSelected(''); refresh(); onCanceled(item) }}>
       <Timeline detail={booking} />
     </BookingDetailsDialog>}

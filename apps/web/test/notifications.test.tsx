@@ -251,3 +251,13 @@ test('notification deep links return after sign-in and an unauthorized inbox hid
   await screen.findByText('Your session has expired. Please sign in again.')
   assert.ok(!screen.queryByRole('heading', { name: 'Your notifications' }))
 })
+
+test('reschedule notifications show both captured intervals', async () => {
+  mockApi({ initial: [{ ...confirmation, type: 'BOOKING_RESCHEDULED', previous: {
+    roomName: 'Original room', date: booking.date, startTime: '09:00', endTime: '09:30',
+  } }] })
+  show()
+  await screen.findByText('Booking rescheduled')
+  assert.ok(screen.getByText(/Previous · Original room/))
+  assert.ok(screen.getByText(/New · Andes/))
+})

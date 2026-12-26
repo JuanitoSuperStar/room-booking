@@ -1,10 +1,10 @@
 # Personal notifications
 
-The in-app inbox contains successful booking confirmation and cancellation events for the signed-in employee. It is available at `/notifications` and through the workspace bell. All operations require the established employee session cookie. The server uses the authenticated employee ID, and responses use `Cache-Control: no-store`.
+The in-app inbox contains successful booking confirmation, reschedule and cancellation events for the signed-in employee. It is available at `/notifications` and through the workspace bell. All operations require the established employee session cookie. The server uses the authenticated employee ID, and responses use `Cache-Control: no-store`.
 
 ## Persistence and retention
 
-Each notification is persisted in PostgreSQL in the same transaction that inserts an active booking or first sets its cancellation timestamp. A unique constraint on the booking and event type permits one confirmation and one cancellation per booking. Failed booking transactions and repeated cancellations do not generate additional events. A canceled or past booking's notifications remain in the inbox.
+Each notification is persisted in PostgreSQL in the same transaction that inserts, reschedules or cancels a booking. Each immutable event can generate one notification. A booking can have several reschedule events. Failed booking transactions and repeated cancellations do not generate additional events. A canceled or past booking's notifications remain in the inbox.
 
 History begins when the notification migration is applied. Existing bookings are preserved without retroactive confirmation events. A subsequent cancellation of an older booking generates a cancellation notification. V1 has no automatic expiry. Hard deletion of a booking cascades to its notifications. An employee's existing booking references continue to restrict employee deletion.
 
@@ -32,6 +32,8 @@ HTTP 200 example:
       "type": "BOOKING_CONFIRMED",
       "createdAt": "2026-12-20T20:00:00.000Z",
       "readAt": null,
+      "roomId": "room-andes",
+      "roomLocation": null,
       "roomName": "Andes",
       "date": "2027-01-04",
       "startTime": "10:00",
@@ -42,7 +44,9 @@ HTTP 200 example:
 }
 ```
 
-Types are `BOOKING_CONFIRMED` and `BOOKING_CANCELED`. A null `readAt` indicates unread. An empty inbox returns `{"items":[],"unreadCount":0}`. The frontend refreshes the list on entering the inbox, successful booking operations and read actions, and when returning to a tab or window after session validation.
+Types are `BOOKING_CONFIRMED`, `BOOKING_RESCHEDULED` and `BOOKING_CANCELED`. A null `readAt` indicates unread. An empty inbox returns `{"items":[],"unreadCount":0}`. The frontend refreshes the list on entering the inbox, successful booking operations and read actions, and when returning to a tab or window after session validation.
+
+A `BOOKING_RESCHEDULED` notification contains the new room and interval plus a required `previous` object with the old room ID, name, location, date, start and end. Only cancellations carry `canceledByAdministration`. Earlier notifications retain their original snapshots and read state.
 
 ## Mark one notification as read
 

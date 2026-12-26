@@ -1,19 +1,15 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common'
 import { Pool } from 'pg'
 import { withActorTransaction, type SessionActor } from '../auth/session-state'
-import { OFFICE_TIME_ZONE } from '../rooms/availability'
 import { notificationError } from './notification-errors'
 
 type Notification = {
   id: string
   bookingId: string
-  type: 'BOOKING_CONFIRMED' | 'BOOKING_CANCELED'
+  type: 'BOOKING_CONFIRMED' | 'BOOKING_CANCELED' | 'BOOKING_RESCHEDULED'
   createdAt: Date
   readAt: Date | null
-  roomName: string
-  date: string
-  startTime: string
-  endTime: string
+  snapshot: Record<string, unknown>
 }
 
 @Injectable()
@@ -25,17 +21,13 @@ export class NotificationsRepository implements OnApplicationShutdown {
 
   async list(actor: SessionActor) {
     return withActorTransaction(this.pool, actor, () => notificationError('AUTHENTICATION_REQUIRED'), async client => {
-      const { rows: items } = await client.query<Notification>(`
+      const { rows } = await client.query<Notification>(`
         SELECT id, booking_id AS "bookingId", event_type AS type,
-               created_at AS "createdAt", read_at AS "readAt", room_name AS "roomName",
-               to_char(starts_at AT TIME ZONE $2::text, 'YYYY-MM-DD') AS date,
-               to_char(starts_at AT TIME ZONE $2::text, 'HH24:MI') AS "startTime",
-               CASE WHEN (ends_at AT TIME ZONE $2::text)::date > (starts_at AT TIME ZONE $2::text)::date
-                 AND (ends_at AT TIME ZONE $2::text)::time = time '00:00' THEN '24:00'
-                 ELSE to_char(ends_at AT TIME ZONE $2::text, 'HH24:MI') END AS "endTime"
+               created_at AS "createdAt", read_at AS "readAt", snapshot
         FROM public.employee_notifications($1::uuid)
         ORDER BY created_at DESC, event_type ASC, id DESC
-      `, [actor.employeeId, OFFICE_TIME_ZONE])
+      `, [actor.employeeId])
+      const items = rows.map(({ snapshot, ...event }) => ({ ...event, ...snapshot }))
       return { items, unreadCount: items.filter(item => item.readAt === null).length }
     })
   }

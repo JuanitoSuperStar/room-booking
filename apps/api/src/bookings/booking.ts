@@ -72,3 +72,12 @@ export function parseHistory(query: Record<string, unknown>) {
   }
   return [status, roomId, from, to, positive(query.page, 1, Number.MAX_SAFE_INTEGER), positive(query.pageSize, 20, 100)]
 }
+
+export function parseReschedule(body: unknown) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || 'title' in body) throw bookingError('INVALID_BOOKING')
+  const { version, ...data } = body as Record<string, unknown>
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || version > 2147483647) throw bookingError('INVALID_BOOKING')
+  const { roomId, date, startTime, durationMinutes } = parseBooking(data)
+  if (!/^[a-zA-Z0-9._-]{1,200}$/.test(roomId) || roomId === '.' || roomId === '..') throw bookingError('INVALID_BOOKING')
+  return { version, roomId, date, startTime, durationMinutes }
+}
