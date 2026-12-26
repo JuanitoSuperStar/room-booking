@@ -136,7 +136,7 @@ export class AuthStore implements OnApplicationShutdown {
     })
   }
 
-  async completeLogin(actor: SessionActor, attempt: LoginAttempt, authenticatedAt: number, verifiedProfile = false, email?: string, clientId?: string) {
+  async completeLogin(actor: SessionActor, attempt: LoginAttempt, authenticatedAt: number, verifiedProfile: boolean | undefined, email?: string, clientId?: string) {
     const digest = verifiedProfile && clientId
       ? recipientDigest(this.config.sessionSecret, actor.issuer, actor.subject, email)
       : null
@@ -149,7 +149,9 @@ export class AuthStore implements OnApplicationShutdown {
           !freshAfterTransition(state, attempt, authenticatedAt) ||
           !await storedSession(client, actor, false)) return false
       await client.query(
-        `UPDATE employees SET access_role = $2, recipient_digest = $4, recipient_client_id = $5,
+        `UPDATE employees SET access_role = $2,
+              recipient_digest = CASE WHEN $3::boolean IS NULL THEN recipient_digest ELSE $4 END,
+              recipient_client_id = CASE WHEN $3::boolean IS NULL THEN recipient_client_id ELSE $5 END,
               directory_revision = directory_revision + CASE WHEN
                 access_role IS DISTINCT FROM $2 OR
                 last_admin_generation IS DISTINCT FROM (CASE WHEN $2 = 'administrator' THEN access_generation ELSE NULL END) OR

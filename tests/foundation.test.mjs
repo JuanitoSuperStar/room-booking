@@ -306,6 +306,12 @@ test('session reader distinguishes unavailable provider data from a revoked sess
       return send(200, { id: 'client-uuid', clientId: 'room-booking-app', enabled: true })
     }
     if (path === userPath) {
+      if (mode === 'missing-actions') return send(200, {
+        id: 'subject', enabled: true, username: 'employee', email: 'employee@example.test', emailVerified: true,
+      })
+      if (mode === 'missing-verification') return send(200, {
+        id: 'subject', enabled: true, username: 'employee', email: 'employee@example.test', requiredActions: [],
+      })
       if (mode === 'unverified-profile') return send(200, {
         id: 'subject', enabled: true, username: 'employee', email: 'employee@example.test', emailVerified: false, requiredActions: [],
       })
@@ -331,7 +337,7 @@ test('session reader distinguishes unavailable provider data from a revoked sess
   const issuer = new URL(`http://127.0.0.1:${server.address().port}/realms/room-booking`)
   const reader = new KeycloakReader({ issuer, origin: 'http://localhost:3000', sessionReaderSecret: 'local-test-secret' })
   try {
-    assert.deepEqual(await reader.read('subject', 'sid'), { status: 'valid', clientId: 'client-uuid', roles: ['employee'], displayName: 'employee', emailVerified: false, requiredActions: [] })
+    assert.deepEqual(await reader.read('subject', 'sid'), { status: 'valid', clientId: 'client-uuid', roles: ['employee'], displayName: 'employee', emailVerified: undefined, requiredActions: [] })
     mode = 'verified-profile'
     const profile = await reader.read('subject', 'sid')
     assert.equal(profile.email, 'employee@example.test')
@@ -339,6 +345,10 @@ test('session reader distinguishes unavailable provider data from a revoked sess
     assert.deepEqual(await reader.readRecipient('subject', profile.clientId), profile)
     mode = 'valid'
     await assert.rejects(reader.readRecipient('subject', profile.clientId), /Incomplete identity provider recipient profile/)
+    for (mode of ['missing-actions', 'missing-verification']) {
+      assert.equal((await reader.read('subject', 'sid')).emailVerified, undefined)
+      await assert.rejects(reader.readRecipient('subject', profile.clientId), /Incomplete identity provider recipient profile/)
+    }
     mode = 'unverified-profile'
     assert.equal((await reader.readRecipient('subject', profile.clientId)).emailVerified, false)
     mode = 'missing-client'

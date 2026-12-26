@@ -37,7 +37,9 @@ ${origin}/notifications`,
   }
 }
 
-export function createTransport(mode: string, origin: string) {
+export function createTransport(mode: string, origin: string, timeouts = {
+  connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000,
+}) {
   const { BOOKING_SMTP_HOST: host, BOOKING_SMTP_PORT: rawPort, BOOKING_SMTP_FROM: sender,
     BOOKING_SMTP_USER: user, BOOKING_SMTP_PASSWORD: pass, BOOKING_SMTP_TLS: tls } = process.env
   const from = normalizeEmail(sender)
@@ -52,7 +54,7 @@ export function createTransport(mode: string, origin: string) {
     host, port, secure: !local && tls === 'implicit', requireTLS: !local && tls === 'starttls',
     auth: local ? undefined : { user: user!, pass: pass! },
     tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
-    connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000,
+    ...timeouts,
     logger: false, debug: false, disableFileAccess: true, disableUrlAccess: true,
   })
   return async (id: string, to: string, event: BookingEvent): Promise<Outcome> => {
@@ -63,11 +65,13 @@ export function createTransport(mode: string, origin: string) {
       })
       return info.accepted.length === 1 && !info.rejected.length ? 'accepted' : 'uncertain'
     } catch (error) {
-      const failure = error as { responseCode?: number; code?: string; errno?: string }
+      const failure = error as { responseCode?: number; code?: string; errno?: string; timeoutType?: string }
       // A socket close can happen after DATA. Only retry explicit refusals or
       // errors that prove the connection never reached the relay.
       if (failure.responseCode && failure.responseCode >= 400 && failure.responseCode < 500) return 'retry'
       if (failure.responseCode && failure.responseCode >= 500 && failure.responseCode < 600) return 'failed'
+      if (failure.code === 'ETIMEDOUT' &&
+          (failure.timeoutType === 'CONNECT_TIMEOUT' || failure.timeoutType === 'GREETING_TIMEOUT')) return 'retry'
       if (failure.code === 'EDNS' || failure.errno === 'ECONNREFUSED') return 'retry'
       return 'uncertain'
     }

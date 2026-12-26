@@ -48,10 +48,12 @@ test('uncertain identity defers without clearing the binding, ineligible profile
 })
 
 test('SMTP refuses before acceptance or drops the final acknowledgment', { timeout: 10_000 }, async t => {
+  let greet = false
   let reply = '451 Try later'
   let submitted = 0
+  let dropConnection = true
   const server = createServer(socket => {
-    socket.write('220 local.test SMTP\r\n')
+    if (greet) socket.write('220 local.test SMTP\r\n')
     let buffer = ''
     let data = false
     socket.on('data', chunk => {
@@ -62,7 +64,7 @@ test('SMTP refuses before acceptance or drops the final acknowledgment', { timeo
         if (data) {
           if (line === '.') {
             submitted++
-            socket.destroy()
+            if (dropConnection) socket.destroy()
           }
         } else if (line.startsWith('RCPT TO') && reply) socket.write(reply + '\r\n')
         else if (line === 'DATA') {
@@ -78,8 +80,12 @@ test('SMTP refuses before acceptance or drops the final acknowledgment', { timeo
   process.env.BOOKING_SMTP_PORT = String(server.address().port)
   process.env.BOOKING_SMTP_HOST = '127.0.0.1'
   process.env.BOOKING_SMTP_FROM = 'bookings@example.test'
-  const send = createTransport('mailpit', origin)
+  const send = createTransport('mailpit', origin, {
+    connectionTimeout: 2000, greetingTimeout: 100, socketTimeout: 1000,
+  })
   const attempt = () => send(randomUUID(), 'recipient@example.test', event)
+  assert.equal(await attempt(), 'retry', 'A missing greeting precedes submission')
+  greet = true
   assert.equal(await attempt(), 'retry')
   reply = '550 Rejected'
   assert.equal(await attempt(), 'failed')
@@ -87,4 +93,7 @@ test('SMTP refuses before acceptance or drops the final acknowledgment', { timeo
   reply = null
   assert.equal(await attempt(), 'uncertain')
   assert.equal(submitted, 1)
+  dropConnection = false
+  assert.equal(await attempt(), 'uncertain', 'A socket timeout after DATA may follow acceptance')
+  assert.equal(submitted, 2)
 })
