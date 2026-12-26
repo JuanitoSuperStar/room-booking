@@ -1,5 +1,4 @@
-import { createHmac } from 'node:crypto'
-import { normalizeEmail } from './email-address'
+import { recipientDigest } from './email-address'
 import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common'
 import connectPgSimple from 'connect-pg-simple'
 import session from 'express-session'
@@ -137,11 +136,9 @@ export class AuthStore implements OnApplicationShutdown {
     })
   }
 
-  async completeLogin(actor: SessionActor, attempt: LoginAttempt, authenticatedAt: number, verifiedProfile = false, email?: string) {
-    const address = verifiedProfile ? normalizeEmail(email) : undefined
-    const digest = address
-      ? createHmac('sha256', this.config.sessionSecret)
-        .update(JSON.stringify(['booking-mail-recipient-v1', actor.issuer, actor.subject, address])).digest('hex')
+  async completeLogin(actor: SessionActor, attempt: LoginAttempt, authenticatedAt: number, verifiedProfile = false, email?: string, clientId?: string) {
+    const digest = verifiedProfile && clientId
+      ? recipientDigest(this.config.sessionSecret, actor.issuer, actor.subject, email)
       : null
     return transaction(this.pool, async client => {
       const { rows: [state] } = await client.query<AccessState>(
@@ -152,7 +149,7 @@ export class AuthStore implements OnApplicationShutdown {
           !freshAfterTransition(state, attempt, authenticatedAt) ||
           !await storedSession(client, actor, false)) return false
       await client.query(
-        `UPDATE employees SET access_role = $2, recipient_digest = $4,
+        `UPDATE employees SET access_role = $2, recipient_digest = $4, recipient_client_id = $5,
               directory_revision = directory_revision + CASE WHEN
                 access_role IS DISTINCT FROM $2 OR
                 last_admin_generation IS DISTINCT FROM (CASE WHEN $2 = 'administrator' THEN access_generation ELSE NULL END) OR
@@ -162,7 +159,7 @@ export class AuthStore implements OnApplicationShutdown {
               setup_pending = CASE WHEN $3::boolean THEN false ELSE setup_pending END,
               email_reverification_pending = CASE WHEN $3::boolean THEN false ELSE email_reverification_pending END,
               last_verified_sign_in_at = CASE WHEN $3::boolean THEN clock_timestamp() ELSE last_verified_sign_in_at END
-          WHERE id = $1::uuid`, [actor.employeeId, actor.role, verifiedProfile, digest],
+          WHERE id = $1::uuid`, [actor.employeeId, actor.role, verifiedProfile, digest, digest ? clientId : null],
       )
       // Only the committed transaction publishes an authenticated session. The
       // earlier express-session save creates a pending, unusable cookie record.

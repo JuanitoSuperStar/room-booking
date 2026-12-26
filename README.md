@@ -27,7 +27,7 @@ docker compose up --build
 - [OpenAPI JSON](http://localhost:3000/api/openapi.json)
 - [Keycloak demo account console](http://localhost:8080/realms/room-booking/account/)
 
-Compose starts the application, PostgreSQL, Keycloak and Mailpit, applies the application database migrations and seeds the three meeting rooms. Copy `.env.example` to `.env` to override ports or local credentials. Run `docker compose down` to stop the services.
+Compose starts the application, the booking mail worker, PostgreSQL, Keycloak and Mailpit, applies the application database migrations and seeds the three meeting rooms. Copy `.env.example` to `.env` to override ports or local credentials. Run `docker compose down` to stop the services.
 
 ### Try sign-in and sign-out
 
@@ -113,6 +113,14 @@ The split setup works with the defaults in `.env.example`. To override ports or 
 An explicit `PORT` overrides the host API port for development. Set it in the root `.env` or export it in both terminals. The API defaults to `APP_ORIGIN=http://localhost:5173`. For an HTTPS deployment behind a reverse proxy, configure `TRUST_PROXY` with the proxy's trusted address or subnet and use a deployment-specific session secret.
 
 Stop the host processes with Ctrl+C and run `docker compose down` from the root to stop the infrastructure.
+
+### Booking email delivery
+
+Full Compose runs a separate booking mail worker. In split development, `npm run infra:up` starts Mailpit and the API development command also starts the host worker. The worker uses `mailpit:1025` in Compose and `127.0.0.1:1025` on the host. Set `MAILPIT_SMTP_PORT` for a different host port. Use only disposable `example.test` identities. Open [Mailpit](http://localhost:8025) to inspect messages. Booking mail uses `bookings@example.test` and separate settings from Keycloak credential messages.
+
+A verified sign-in binds the current address and application client. Confirmations, changes and cancellations enqueue one email per committed event. The worker rechecks eligibility before sending. Existing inbox records and read timestamps survive upgrades without historical sends. Set `BOOKING_MAIL_MODE=disabled` to pause delivery. Outstanding jobs can resume within their 24-hour window. The personal inbox remains available.
+
+See the [booking email operations guide](docs/booking-email.md) for deployment, SMTP configuration, operator recovery and isolated tests.
 
 ### User management development
 

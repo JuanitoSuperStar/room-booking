@@ -34,7 +34,7 @@ function httpUrl(value: string) {
   return url
 }
 
-export function readAuthConfig(): AuthConfig {
+export function readIdentityConfig() {
   const app = httpUrl(process.env.APP_ORIGIN ?? 'http://localhost:5173')
   const issuer = httpUrl(process.env.KEYCLOAK_ISSUER ?? 'http://localhost:8080/realms/room-booking')
   const backchannel = process.env.KEYCLOAK_BACKCHANNEL_ORIGIN
@@ -54,17 +54,20 @@ export function readAuthConfig(): AuthConfig {
     }
   }
   if (sessionSecret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters.')
+  return { origin: app.origin, issuer, backchannel, sessionSecret, sessionReaderSecret: required('KEYCLOAK_SESSION_READER_SECRET') }
+}
+
+export function readAuthConfig(): AuthConfig {
+  const identity = readIdentityConfig()
   const directoryEnabled = (process.env.KEYCLOAK_DIRECTORY_ENABLED ?? 'true') === 'true'
   const operationKey = directoryEnabled ? required('KEYCLOAK_OPERATION_KEY') : process.env.KEYCLOAK_OPERATION_KEY ?? ''
   if (operationKey && (Buffer.from(operationKey, 'base64').length !== 32 || Buffer.from(operationKey, 'base64').toString('base64') !== operationKey)) {
     throw new Error('KEYCLOAK_OPERATION_KEY must be a base64-encoded 32-byte key.')
   }
   const clientSecret = required('KEYCLOAK_CLIENT_SECRET')
-  const sessionReaderSecret = required('KEYCLOAK_SESSION_READER_SECRET')
   const directoryWriterSecret = directoryEnabled ? required('KEYCLOAK_DIRECTORY_WRITER_SECRET') : ''
-  if (directoryEnabled && [clientSecret, sessionReaderSecret].includes(directoryWriterSecret)) {
+  if (directoryEnabled && [clientSecret, identity.sessionReaderSecret].includes(directoryWriterSecret)) {
     throw new Error('The directory writer requires a separate client secret.')
   }
-  return { origin: app.origin, issuer, backchannel, clientSecret, sessionReaderSecret,
-    directoryEnabled, directoryWriterSecret, operationKey, sessionSecret }
+  return { ...identity, clientSecret, directoryEnabled, directoryWriterSecret, operationKey }
 }

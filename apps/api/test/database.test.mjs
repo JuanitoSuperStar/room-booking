@@ -537,7 +537,7 @@ test('administrator projections require scoped grants while helpers and private 
 test('booking email follows committed inbox events and the verified owner binding', async t => {
   const { employeeId, otherEmployeeId, roomId } = await createBookingFixtures(t)
   const bind = digest => pool.query(
-    'UPDATE employees SET recipient_digest=$2,last_verified_sign_in_at=clock_timestamp() WHERE id=$1',
+    "UPDATE employees SET recipient_digest=$2,recipient_client_id='client-uuid',last_verified_sign_in_at=clock_timestamp() WHERE id=$1",
     [employeeId, digest],
   )
   const binding = async () => (await pool.query(
@@ -577,4 +577,80 @@ test('booking email follows committed inbox events and the verified owner bindin
   assert.equal((await binding()).recipient_digest, null)
   await insertBooking(pool, roomId, employeeId, '10:00', '10:30')
   assert.equal((await jobs()).length, 2)
+})
+
+async function assertIsolatedQueue() {
+  const { rows: [queue] } = await pool.query('SELECT count(*)::int AS total FROM booking_email_jobs')
+  assert.equal(queue.total, 0, 'Use an isolated test database with an empty mail queue and stop the mail worker')
+}
+
+test('email claims fence stale workers, serialize booking revisions and quarantine a lost sender', async t => {
+  const { employeeId, roomId } = await createBookingFixtures(t)
+  await assertIsolatedQueue()
+  const digest = 'a'.repeat(64)
+  await pool.query(`UPDATE employees SET recipient_digest=$2, recipient_client_id='client-a',
+    last_verified_sign_in_at=clock_timestamp() WHERE id=$1`, [employeeId, digest])
+  const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '09:00', '09:30')
+  await pool.query('UPDATE bookings SET canceled_at=clock_timestamp() WHERE id=$1', [booking.id])
+
+  const claim = async () => (await pool.query('SELECT public.claim_booking_email() AS job')).rows[0].job
+  const authorize = async job => (await pool.query(
+    "SELECT public.authorize_booking_email($1,$2,$3,'employee') AS event", [job.id, job.token, digest],
+  )).rows[0].event
+  const expire = job => pool.query(
+    "UPDATE booking_email_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [job.id],
+  )
+  const workers = await Promise.all([claim(), claim()])
+  assert.equal(workers.filter(Boolean).length, 1)
+  const initial = workers.find(Boolean)
+  await expire(initial)
+  const current = await claim()
+  assert.equal(current.id, initial.id)
+  assert.notEqual(current.token, initial.token)
+  assert.equal(await authorize(initial), null)
+  assert.equal((await authorize(current)).type, 'BOOKING_CONFIRMED')
+  await expire(current)
+  assert.equal(await claim(), null)
+  assert.equal((await pool.query('SELECT state FROM booking_email_jobs WHERE id=$1', [current.id])).rows[0].state, 'uncertain')
+  await pool.query("SELECT public.reconcile_booking_email($1,'not_accepted')", [current.id])
+  const recovered = await claim()
+  assert.equal(recovered.id, current.id)
+  assert.equal((await authorize(recovered)).type, 'BOOKING_CONFIRMED')
+  await pool.query("SELECT public.finish_booking_email($1,$2,'accepted')", [recovered.id, recovered.token])
+  const cancellation = await claim()
+  assert.notEqual(cancellation.id, current.id)
+  await pool.query("UPDATE employees SET recipient_client_id='client-b' WHERE id=$1", [employeeId])
+  assert.equal(await authorize(cancellation), null)
+  assert.equal((await pool.query('SELECT state FROM booking_email_jobs WHERE id=$1', [cancellation.id])).rows[0].state, 'suppressed')
+})
+
+test('email retries are bounded and preserve the booking and inbox', async t => {
+  await assertIsolatedQueue()
+  const { employeeId, roomId } = await createBookingFixtures(t)
+  await pool.query(`UPDATE employees SET recipient_digest=$2, recipient_client_id='client-a',
+    last_verified_sign_in_at=clock_timestamp() WHERE id=$1`, [employeeId, 'a'.repeat(64)])
+  const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '09:00', '09:30')
+  for (const minutes of [1, 5, 15, 0]) {
+    const { rows: [{ job }] } = await pool.query('SELECT public.claim_booking_email() AS job')
+    await pool.query("SELECT public.finish_booking_email($1,$2,'retry')", [job.id, job.token])
+    const { rows: [state] } = await pool.query(`SELECT state, round(extract(epoch FROM due_at-clock_timestamp())/60)::int AS minutes
+      FROM booking_email_jobs WHERE id=$1`, [job.id])
+    if (minutes) {
+      assert.deepEqual(state, { state: 'pending', minutes })
+      await pool.query('UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE id=$1', [job.id])
+    } else assert.equal(state.state, 'failed')
+  }
+  assert.equal((await pool.query('SELECT public.claim_booking_email() AS job')).rows[0].job, null)
+  assert.equal((await pool.query('SELECT count(*) FROM notifications WHERE booking_id=$1', [booking.id])).rows[0].count, '1')
+})
+
+test('mail worker cannot access private tables or operator recovery', async () => {
+  const { rows: [grants] } = await pool.query(`SELECT
+    has_table_privilege('room_booking_mail','public.employees','SELECT,INSERT,UPDATE,DELETE') AS employees,
+    has_table_privilege('room_booking_mail','public.bookings','SELECT,INSERT,UPDATE,DELETE') AS bookings,
+    has_table_privilege('room_booking_mail','public.booking_email_jobs','SELECT,INSERT,UPDATE,DELETE') AS queue,
+    has_function_privilege('room_booking_mail','public.reconcile_booking_email(uuid,text)','EXECUTE') AS recovery,
+    has_function_privilege('room_booking_mail','public.claim_booking_email()','EXECUTE') AS claim,
+    has_function_privilege('room_booking_app','public.claim_booking_email()','EXECUTE') AS app_claim`)
+  assert.deepEqual(grants, { employees: false, bookings: false, queue: false, recovery: false, claim: true, app_claim: false })
 })

@@ -674,3 +674,99 @@ test('real administrator API manages account lifecycle, preserves data and deliv
   assert.ok(!JSON.stringify(audits).includes(newPassword))
   assert.ok(!JSON.stringify(audits).includes(resetPassword))
 })
+
+test('booking mail reaches the verified owner after logout and never redirects old events', { timeout: 60_000 }, async t => {
+  const fixtures = await fixtureOwner(t)
+  const owner = await fixtures.user('mail-owner')
+  const employee = browser()
+  const id = await signIn(employee, owner.username, owner.password)
+  fixtures.userIds.add(id)
+  const roomId = fixtures.prefix + '-mail'
+  fixtures.rooms.add(roomId)
+  await fixtures.db.query("INSERT INTO rooms (id,name) VALUES ($1,'Mail test room')", [roomId])
+  const path = origin + '/api/bookings'
+  const write = (method, body, key = randomUUID()) => ({
+    method, headers: { Origin: origin, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(body),
+  })
+  const slot = { roomId, date: '2030-01-07', durationMinutes: 30, startTime: '09:00' }
+  const create = () => employee.visit(path, write('POST', { ...slot, title: 'Private title' }))
+  const booking = await responseJson(await create(), 201)
+  assert.equal((await create()).status, 409)
+  const move = write('PUT', { ...slot, version: 1, startTime: '10:00' })
+  const movePath = path + '/' + booking.id + '/reschedule'
+  assert.equal((await employee.visit(movePath, move)).status, 200)
+  assert.equal((await employee.visit(movePath, move)).status, 200)
+  assert.equal((await employee.visit(path + '/' + booking.id, { method: 'DELETE', headers: { Origin: origin } })).status, 204)
+  const logout = await employee.visit(origin + '/api/auth/logout', { method: 'POST', headers: { Origin: origin } })
+  assert.equal(logout.status, 303)
+  await employee.visit(redirect(logout, origin))
+  const messages = []
+  for (let index = 0; index < 3; index++) {
+    const message = await waitMessage(fixtures, owner.email, fixtures.messages)
+    assert.ok(message.Text.includes(origin + '/notifications'))
+    assert.ok(message.Text.includes('Mail test room'))
+    assert.ok(!message.Text.includes('Private title'))
+    messages.push(message)
+  }
+  assert.deepEqual(messages.map(message => message.Subject).sort(), ['Booking canceled', 'Booking confirmed', 'Booking rescheduled'])
+  const moved = messages.find(message => message.Subject === 'Booking rescheduled')
+  assert.ok(moved.Text.includes('09:00–09:30'))
+  assert.ok(moved.Text.includes('10:00–10:30'))
+  const jobs = async () => (await fixtures.db.query(`SELECT j.state FROM booking_email_jobs j
+    JOIN booking_events ev ON ev.id=j.event_id WHERE j.employee_id=$1 ORDER BY ev.occurred_at,ev.version`, [id])).rows.map(row => row.state)
+  const waitForStates = async expected => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (JSON.stringify(await jobs()) === JSON.stringify(expected)) return
+      await delay(250)
+    }
+    assert.deepEqual(await jobs(), expected)
+  }
+  await waitForStates(['accepted', 'accepted', 'accepted'])
+  // The worker must be able to send after the browser session has ended.
+  await fixtures.db.query(`INSERT INTO bookings(room_id,employee_id,starts_at,ends_at)
+    VALUES ($1,$2,'2030-01-07 10:30-04','2030-01-07 11:00-04')`, [roomId, id])
+  const afterLogout = await waitMessage(fixtures, owner.email, fixtures.messages)
+  assert.equal(afterLogout.Subject, 'Booking confirmed')
+  await waitForStates(['accepted', 'accepted', 'accepted', 'accepted'])
+  // Hold the next event until the replacement has been verified and bound.
+  await fixtures.db.query('BEGIN')
+  try {
+    await fixtures.db.query(`INSERT INTO bookings(room_id,employee_id,starts_at,ends_at)
+      VALUES ($1,$2,'2030-01-07 11:00-04','2030-01-07 11:30-04')`, [roomId, id])
+    await fixtures.db.query("UPDATE booking_email_jobs SET due_at=clock_timestamp()+interval '1 hour' WHERE employee_id=$1 AND state='pending'", [id])
+    await fixtures.db.query('COMMIT')
+  } catch (error) {
+    await fixtures.db.query('ROLLBACK')
+    throw error
+  }
+  const replacement = fixtures.prefix + '-mail-new@example.test'
+  const manager = await fixtures.user('mail-manager', ['employee', 'administrator'])
+  const admin = browser()
+  await signInAdministrator(admin, manager.username, manager.password, 'Booking mail admin')
+  const profile = await detail(admin, id)
+  const changed = await mutation(admin, `/${id}/profile`, 'PATCH', {
+    version: profile.version, email: replacement, confirmEmailChange: true, reason: 'Verified mailbox replacement',
+  })
+  assert.equal((await responseJson(changed, 200)).state, 'completed')
+  await nextSecond()
+  await verifyReplacement(fixtures, owner, replacement)
+  assert.equal(await signIn(browser(), owner.username, owner.password), id)
+  await fixtures.db.query("UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE employee_id=$1 AND state='pending'", [id])
+  await waitForStates(['accepted', 'accepted', 'accepted', 'accepted', 'suppressed'])
+  const inbox = await responseJson(await request(mailpit + '/api/v1/search?' + new URLSearchParams({ query: 'to:' + replacement })), 200)
+  assert.equal(inbox.messages.length, 1, 'Only the credential verification email reached the replacement')
+  assert.ok(fixtures.messages.has(inbox.messages[0].ID))
+  const next = await signIn(employee, owner.username, owner.password)
+  assert.equal(next, id)
+  const created = await responseJson(await employee.visit(path, write('POST', { ...slot, startTime: '12:00' })), 201)
+  assert.equal((await waitMessage(fixtures, replacement, fixtures.messages)).Subject, 'Booking confirmed')
+  const reason = 'Private cancellation reason'
+  const cancelled = await admin.visit(`${origin}/api/admin/bookings/${created.id}/cancel`, write('POST', { version: 1, reason }))
+  assert.equal(cancelled.status, 200)
+  const canceledMessage = await waitMessage(fixtures, replacement, fixtures.messages)
+  assert.equal(canceledMessage.Subject, 'Booking canceled')
+  assert.match(canceledMessage.Text, /Canceled by administration/)
+  assert.ok(!canceledMessage.Text.includes(reason))
+  await waitForStates(['accepted', 'accepted', 'accepted', 'accepted', 'suppressed', 'accepted', 'accepted'])
+})
