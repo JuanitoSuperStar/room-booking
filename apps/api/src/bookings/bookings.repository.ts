@@ -68,6 +68,26 @@ export class BookingsRepository implements OnApplicationShutdown {
     }, true))
   }
 
+  private read(actor: SessionActor, query: string, params: unknown[]) {
+    return this.transaction(() => withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
+      const { rows } = await client.query(query, [actor, ...params])
+      if (!rows[0].data) throw bookingError('BOOKING_NOT_FOUND')
+      return rows[0].data
+    }, true))
+  }
+
+  history(actor: SessionActor, filters: unknown[]) {
+    return this.read(actor, 'SELECT public.employee_booking_history($1,$2,$3,$4,$5,$6,$7) AS data', filters)
+  }
+
+  historyRooms(actor: SessionActor) {
+    return this.read(actor, 'SELECT public.employee_history_rooms($1) AS data', [])
+  }
+
+  detail(actor: SessionActor, id: string) {
+    return this.read(actor, 'SELECT public.employee_booking_detail($1,$2) AS data', [id])
+  }
+
   async cancel(actor: SessionActor, bookingId: string): Promise<void> {
     return this.transaction(() => withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
       const { rows: [{ outcome }] } = await client.query<{ outcome: string }>(

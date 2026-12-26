@@ -720,6 +720,24 @@ body { box-sizing: border-box; margin: 0; min-height: 100vh; min-height: 100dvh;
 }
 @container (max-width: 380px) { .workspace .room-admin-filters { grid-template-columns: minmax(0, 1fr); } }
 
+.workspace .history-tabs, .workspace .history-pages, .workspace .history-action {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.workspace .history-tabs { margin-bottom: 12px; }
+.workspace .history-tabs [aria-pressed="true"], .workspace .history-status { background: var(--active); color: var(--ink); }
+.workspace .history-status { border-radius: 20px; padding: 5px 10px; font-size: 12px; font-weight: 600; }
+.workspace .history-status[data-status="canceled"] { background: var(--busy); color: var(--busy-ink); }
+.workspace .history-status[data-status="completed"] { background: var(--base); }
+.workspace .history-pages { justify-content: space-between; margin-top: 16px; }
+.workspace .history-events { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.workspace .history-events ol { margin: 0; padding-left: 22px; }
+.workspace .history-events li { padding: 8px 0; border-top: 1px solid var(--line); }
+.workspace .history-events p { font-size: 13px; margin-top: 4px; }
+@media (max-width: 640px) {
+  .workspace .history-action { grid-column: 2; }
+  .workspace .history-pages { justify-content: center; }
+}
+
 .workspace .schedule-grid { container-type: inline-size; overflow-wrap: anywhere; }
 .workspace .schedule-grid .section-heading, .workspace .schedule-day { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .workspace .schedule-day { border-top: 1px solid var(--line); padding-top: 12px; font-size: 14px; }

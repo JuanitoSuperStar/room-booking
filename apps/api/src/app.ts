@@ -42,7 +42,11 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
     })
     // Express decodes path parameters before Nest guards run.
     server.use('/api/bookings', async (req: Request, res: Response, next: NextFunction) => {
-      if (req.method === 'DELETE' && /^\/[^/]+\/?$/.test(req.path)) {
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        try { decodeURIComponent(req.originalUrl.split('?').slice(1).join('?')) }
+        catch { req.roomBookingInvalidAdminInput = true }
+      }
+      if ((req.method === 'DELETE' || req.method === 'GET' || req.method === 'HEAD') && /^\/[^/]+\/?$/.test(req.path)) {
         try {
           decodeURIComponent(req.path)
         } catch {
@@ -109,9 +113,11 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
     app.useBodyParser('urlencoded', { extended: true })
     server.use('/api/bookings', (error: unknown, req: Request, _res: Response, next: NextFunction) => {
       const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
-      const collection = ['GET', 'HEAD', 'POST'].includes(req.method) && req.path === '/'
+      const read = ['GET', 'HEAD'].includes(req.method) && /^\/(?:history\/rooms|[^/]+)?\/?$/i.test(req.path)
+      const collection = req.method === 'POST' && req.path === '/'
       const cancellation = req.method === 'DELETE' && /^\/[^/]+\/?$/.test(req.path)
-      if ((collection || cancellation) && typeof status === 'number' && status >= 400 && status < 500) {
+      if ((read || collection || cancellation) && typeof status === 'number' && status >= 400 && status < 500) {
+        req.roomBookingInvalidAdminInput = true
         req.body = undefined
         next()
       } else {

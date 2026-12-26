@@ -4,11 +4,13 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useToast } from '../../shared/ui/Toast'
 import { bookingDateLabel, bookingTitle, type UpcomingBooking } from './booking'
 import { BookingDetailsDialog } from './BookingDetailsDialog'
+import { BookingHistory } from './BookingHistory'
 import { BookingListItem } from './BookingListItem'
 import { useUpcomingBookings } from './useUpcomingBookings'
 
 export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionExpired: () => void; onBookingChanged?: () => void }) {
   const [params, setParams] = useSearchParams()
+  const [history, setHistory] = useState(false)
   const selectedId = params.get('booking')
   const { bookings, loading, failed, refresh, remove } = useUpcomingBookings(onSessionExpired)
   const [roomFilter, setRoomFilter] = useState('')
@@ -66,6 +68,12 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
             <button className="quiet icon-button" aria-label="Dismiss cancellation confirmation" type="button" onClick={() => setCanceled(null)}><X aria-hidden="true" /></button>
           </section>
         )}
+        <nav className="history-tabs" aria-label="Booking views">
+          <button type="button" className="quiet" aria-pressed={!history} onClick={() => setHistory(false)}>Upcoming</button>
+          <button type="button" className="quiet" aria-pressed={history} onClick={() => setHistory(true)}>History</button>
+        </nav>
+        {history ? <BookingHistory onSessionExpired={onSessionExpired} onCanceled={onCanceled}
+          onChanged={() => { refresh(); onBookingChanged?.() }} /> :
         <section className="booking-panel" aria-labelledby="upcoming-heading">
           <div className="section-heading">
             <h2 id="upcoming-heading" ref={heading} tabIndex={-1}>Upcoming</h2>
@@ -104,9 +112,9 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
               ) : <p className="message" role="status">No bookings match these filters.</p>}
             </>
           )}
-        </section>
+        </section>}
       </div>
-      {details && <BookingDetailsDialog key={details.id} booking={details} upcoming={!!selectedBooking} checking={loading} failed={failed} onClose={closeDetails} onCanceled={onCanceled} onRefresh={() => { refresh(); onBookingChanged?.() }} onSessionExpired={onSessionExpired} fallbackFocusRef={heading} />}
+      {!history && details && <BookingDetailsDialog key={details.id} booking={details} upcoming={!!selectedBooking} checking={loading} failed={failed} onClose={closeDetails} onCanceled={onCanceled} onRefresh={() => { refresh(); onBookingChanged?.() }} onSessionExpired={onSessionExpired} fallbackFocusRef={heading} />}
     </main>
   )
 }

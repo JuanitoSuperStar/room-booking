@@ -266,3 +266,116 @@ test('the server determines the cancellation deadline even when the device clock
   await screen.findByRole('heading', { name: 'Booking canceled' })
   assert.deepEqual(state.cancellations, [first.id])
 })
+
+test('history filters reset pagination and details show the captured room and owner events', async () => {
+  mockApi()
+  const fallback = globalThis.fetch
+  const queries: URLSearchParams[] = []
+  const item = { ...first, status: 'completed', roomLocation: 'Old wing', roomActive: false, allowedActions: [], version: 1 }
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), 'http://localhost:5173')
+    if (url.pathname.endsWith('/history/rooms')) return Response.json([{ id: first.roomId, name: 'Andes North' }])
+    if (url.pathname.endsWith('/history')) {
+      queries.push(url.searchParams)
+      return Response.json({ items: [item], total: 21, page: Number(url.searchParams.get('page')), pageSize: 20 })
+    }
+    if (url.pathname.endsWith(first.id)) return Response.json({ ...item, currentRoomName: 'Andes North',
+      events: [{ type: 'BOOKING_CONFIRMED', actorKind: 'legacy', version: 1, occurredAt: '2026-01-01T12:00:00Z', previous: null, current: item }] })
+    return fallback(input, init)
+  }
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Next page' }))
+  await screen.findByText('Page 2 · 21 bookings')
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'completed' } })
+  await screen.findByText('Page 1 · 21 bookings')
+  assert.equal(queries.at(-1)?.get('status'), 'completed')
+  assert.equal(queries.at(-1)?.get('page'), '1')
+  assert.ok(screen.getByRole('option', { name: 'Andes North' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Details for Planning meeting' }))
+  const dialog = await screen.findByRole('dialog')
+  assert.ok(within(dialog).getByText('confirmed · legacy'))
+  assert.ok(within(dialog).getByText('Current room name · Andes North'))
+  assert.ok((within(dialog).getByRole('button', { name: 'Cancel booking' }) as HTMLButtonElement).disabled)
+})
+
+test('history handles failed reads, empty results and invalid date order', async () => {
+  mockApi()
+  const fallback = globalThis.fetch
+  let reads = 0
+  globalThis.fetch = async (input, init) => {
+    const path = String(input)
+    if (path.endsWith('/history/rooms')) return Response.json([])
+    if (path.includes('/history?')) return ++reads === 1 ? new Response(null, { status: 503 })
+      : Response.json({ items: [], total: 0, page: 1, pageSize: 20 })
+    return fallback(input, init)
+  }
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  await screen.findByText('No booking history yet.')
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2030-02-01' } })
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2030-01-01' } })
+  assert.ok(screen.getByText('Choose an end date on or after the start date.'))
+})
+
+test('history refresh returns to the last valid page when the filtered total shrinks', async () => {
+  mockApi()
+  const fallback = globalThis.fetch
+  let total = 21
+  const pages: number[] = []
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), 'http://localhost:5173')
+    if (url.pathname.endsWith('/history/rooms')) return Response.json(rooms)
+    if (url.pathname.endsWith('/history')) {
+      const page = Number(url.searchParams.get('page'))
+      pages.push(page)
+      const items = (page - 1) * 20 < total ? [{ ...first, status: 'upcoming' }] : []
+      return Response.json({ items, total, page, pageSize: 20 })
+    }
+    return fallback(input, init)
+  }
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'upcoming' } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Next page' }))
+  await screen.findByText('Page 2 · 21 bookings')
+  total = 20
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh history' }))
+  await waitFor(() => assert.deepEqual(pages.slice(-2), [2, 1]))
+  await screen.findByText('Planning meeting')
+  assert.equal(screen.queryByText('No bookings match these filters.'), null)
+  assert.equal(screen.queryByRole('button', { name: 'Next page' }), null)
+})
+
+test('history rejects inaccessible details and refreshes both views after cancellation', async () => {
+  const state = mockApi()
+  const fallback = globalThis.fetch
+  let denied = true
+  globalThis.fetch = async (input, init) => {
+    const path = String(input)
+    const canceled = state.cancellations.length > 0
+    const item = { ...first, roomLocation: null, roomActive: true, version: canceled ? 2 : 1,
+      status: canceled ? 'canceled' : 'upcoming', allowedActions: canceled ? [] : ['cancel'] }
+    if (path.endsWith('/history/rooms')) return Response.json(rooms)
+    if (path.includes('/history?')) return Response.json({ items: [item], total: 1, page: 1, pageSize: 20 })
+    if (path.endsWith(first.id) && !init?.method) return denied ? new Response(null, { status: 404 })
+      : Response.json({ ...item, currentRoomName: first.roomName, events: [] })
+    return fallback(input, init)
+  }
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Details for Planning meeting' }))
+  await screen.findByText('Booking not found.')
+  assert.equal(screen.queryByRole('dialog'), null)
+  denied = false
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel booking' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel reservation' }))
+  await screen.findByText('Canceled')
+  assert.deepEqual(state.cancellations, [first.id])
+  fireEvent.click(screen.getByRole('button', { name: 'Upcoming' }))
+  await screen.findByText('Sajama', { selector: 'option' })
+  assert.equal(screen.queryByRole('button', { name: 'Details for Planning meeting' }), null)
+})
