@@ -54,6 +54,8 @@ async function createBookingFixtures(t) {
   const otherRoomId = `test-${randomUUID()}`
 
   t.after(async () => {
+    await pool.query('DELETE FROM domain_audit WHERE actor_id=$1', [employeeId])
+    await pool.query('DELETE FROM domain_commands WHERE actor_id=$1', [employeeId])
     await pool.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
     await pool.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
     await pool.query("DELETE FROM app_sessions WHERE sess->>'employeeId' IN ($1, $2)", [employeeId, otherEmployeeId])
@@ -224,4 +226,52 @@ test('notification events are transactional, unique and removed with their booki
     await client.query('ROLLBACK')
     client.release()
   }
+})
+
+test('new rooms receive defaults once and closure exclusions are scoped to a room and date', async t => {
+  const { roomId, otherRoomId } = await createBookingFixtures(t)
+  const { rows } = await pool.query('SELECT weekday,start_minute,end_minute FROM room_weekly_windows WHERE room_id=$1 ORDER BY weekday', [roomId])
+  assert.deepEqual(rows, [1, 2, 3, 4, 5].map(weekday => ({ weekday, start_minute: 480, end_minute: 1080 })))
+  const close = (room, start, end) => pool.query(`INSERT INTO room_closures(room_id,date,start_minute,end_minute,kind,reason)
+    VALUES ($1,'2030-01-07',$2,$3,'maintenance','Repair display')`, [room, start, end])
+  await close(roomId, 480, 540)
+  await close(roomId, 540, 600)
+  await close(otherRoomId, 480, 540)
+  await assert.rejects(close(roomId, 510, 570), { code: '23P01' })
+  await assert.rejects(close(roomId, 605, 630), { code: '23514' })
+  await pool.query('DELETE FROM room_weekly_windows WHERE room_id=$1', [roomId])
+  await pool.query("INSERT INTO rooms(id,name) VALUES ($1,'Test room') ON CONFLICT DO NOTHING", [roomId])
+  assert.equal((await pool.query('SELECT * FROM room_weekly_windows WHERE room_id=$1', [roomId])).rowCount, 0)
+})
+
+test('the last supported date excludes bookings ending in year 10000', async t => {
+  const { actor, roomId } = await createBookingFixtures(t)
+  await pool.query('UPDATE room_weekly_windows SET end_minute=1440 WHERE room_id=$1 AND weekday=5', [roomId])
+  const date = '9999-12-31'
+  const { rows: [{ agenda }] } = await pool.query('SELECT public.room_availability($1,$2,$3) AS agenda', [actor, roomId, date])
+  assert.equal(agenda.openWindows[0].endTime, '23:30')
+  assert.equal(agenda.slots.at(-1).status, 'closed')
+  assert.equal(agenda.slots.at(-2).status, 'available')
+  const book = start => pool.query('SELECT public.create_employee_booking($1,$2,$3,$4,30,NULL)', [actor, roomId, date, start])
+  await assert.rejects(book('23:30'), { message: 'INVALID_BOOKING' })
+  await book('23:00')
+})
+
+test('an expired schedule preview cannot commit and competing edits share the room version', async t => {
+  const { actor, roomId } = await createBookingFixtures(t)
+  actor.role = 'administrator'
+  await pool.query("UPDATE employees SET access_role='administrator' WHERE id=$1", [actor.employeeId])
+  await pool.query('UPDATE app_sessions SET sess=$2 WHERE sid=$1',
+    [actor.sessionId, { ...actor, verified: true, assurance: '2', roles: ['employee', 'administrator'] }])
+  const change = { version: 1, action: 'weekly', reason: 'Closed for renovations',
+    weekly: Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, windows: [] })) }
+  const { rows: [{ preview }] } = await pool.query('SELECT public.preview_room_schedule($1,$2,$3) AS preview', [actor, roomId, change])
+  const apply = (expiry, key = randomUUID()) => pool.query('SELECT public.apply_room_schedule($1,$2,$3,$4,$5,$6,$7) AS receipt',
+    [actor, key, 'a'.repeat(64), roomId, change, preview.digest, expiry])
+  await assert.rejects(apply(1), { message: 'IMPACT_CHANGED' })
+  const outcomes = await Promise.allSettled([apply(preview.expiresAtMs), apply(preview.expiresAtMs)])
+  assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal(outcomes.find(result => result.status === 'rejected').reason.message, 'STALE_ROOM')
+  assert.equal((await pool.query('SELECT version FROM rooms WHERE id=$1', [roomId])).rows[0].version, 2)
+  assert.equal((await pool.query('SELECT * FROM room_weekly_windows WHERE room_id=$1', [roomId])).rowCount, 0)
 })

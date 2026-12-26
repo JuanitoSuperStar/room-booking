@@ -92,3 +92,18 @@
     flex-wrap: nowrap;
   }
 }
+
+.workspace .periods:has(> section:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspace .periods section:only-child .slots {
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+}
+.workspace .slots li[data-state="closed"],
+.workspace .bars span[data-state="closed"] {
+  background: var(--active);
+  color: var(--ink);
+}
+.workspace .bars {
+  gap: 1px;
+}

@@ -51,9 +51,13 @@ export function BookingDialog({ target, schedule, loading, failed, onClose, onRe
         return
       }
       if (cause instanceof BookingRequestError) {
-        setError(cause.code === 'BOOKING_CONFLICT'
-          ? 'This time is already occupied. Choose another available start time.'
-          : cause.message)
+        if (cause.code === 'ROOM_CLOSED') {
+          setError('The room schedule has changed. Choose a time within the refreshed opening hours.')
+        } else if (cause.code === 'BOOKING_CONFLICT') {
+          setError('This time is already occupied. Choose another available start time.')
+        } else {
+          setError(cause.message)
+        }
       } else {
         setError('Unable to confirm the booking. Check the refreshed availability before trying again.')
       }

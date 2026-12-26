@@ -55,6 +55,7 @@ HTTP 200 — a weekday schedule (first four slots shown; the actual response inc
   "date": "2030-01-07",
   "timeZone": "America/La_Paz",
   "openingHours": { "startTime": "08:00", "endTime": "18:00" },
+  "openWindows": [{ "startTime": "08:00", "endTime": "18:00" }],
   "slots": [
     { "startTime": "08:00", "endTime": "08:30", "status": "available" },
     { "startTime": "08:30", "endTime": "09:00", "status": "occupied" },
@@ -64,11 +65,12 @@ HTTP 200 — a weekday schedule (first four slots shown; the actual response inc
 }
 ```
 
-Each slot is a half-open interval: a booking ending at the slot start leaves that slot available. Weekly opening hours are Monday–Friday from 08:00 to 18:00. The ordered slots have one of the following statuses.
+Each slot is a half-open interval: a booking ending at the slot start leaves that slot available. The default week runs Monday–Friday from 08:00 to 18:00. Each room can have custom [opening hours and closures](room-schedules.md). The list of effective intervals is in `openWindows`. The outer bounds in `openingHours` may include gaps. A fully closed day has a null envelope and an empty list of openings. Slots cover the weekly envelope and retained bookings, including a closed day with an occupied interval. The ordered slots have one of the following statuses.
 
 - `past` — the slot has started at or before the server's current time.
 - `occupied` — a future slot overlaps an active booking in the selected room.
-- `available` — a future slot has no overlapping active booking.
+- `closed` — a future unoccupied slot falls outside the effective windows.
+- `available` — a future slot is open and has no overlapping active booking.
 
 Canceled bookings have no effect. A booking in another room has no effect. Occupied slots contain the time and status only. The API does not return booking titles or employee identities.
 
@@ -80,6 +82,7 @@ HTTP 200 — a closed weekend:
   "date": "2030-01-12",
   "timeZone": "America/La_Paz",
   "openingHours": null,
+  "openWindows": [],
   "slots": []
 }
 ```

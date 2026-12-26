@@ -81,7 +81,7 @@ An administrator response:
   "employeeId": "23a81be4-6d2c-42ea-924e-66859aee8832",
   "displayName": "Office Administrator",
   "roles": ["employee", "administrator"],
-  "permissions": ["users:read", "users:manage", "rooms:read", "rooms:manage"]
+  "permissions": ["users:read", "users:manage", "rooms:read", "rooms:manage", "schedules:read", "schedules:manage"]
 }
 ```
 

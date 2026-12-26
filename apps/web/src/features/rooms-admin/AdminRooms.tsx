@@ -1,6 +1,7 @@
 import { ArrowLeft, ChevronLeft, ChevronRight, DoorOpen, Plus, RefreshCw, Search, ShieldAlert, ShieldX } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useMatch } from 'react-router-dom'
+import { RoomSchedule } from './RoomSchedule'
 import { useToast } from '../../shared/ui/Toast'
 import { AmenityFields, RoomDialog, type RoomIntent } from './RoomDialog'
 import { amenityLabel, executeRoomCommand, getRoom, listRooms, RoomAdminError, type Room, type RoomCommand, type RoomDetail, type RoomFilters, type RoomPage } from './roomAdminApi'
@@ -33,7 +34,7 @@ function RoomDetails({ room, locked, onOpen }: { room: RoomDetail; locked: boole
   return <><div className="admin-detail-heading"><span className="room-icon"><DoorOpen aria-hidden="true" /></span><div><h2>{room.name}</h2><p>{room.location ?? 'Location not set'}</p></div><div className="admin-detail-badges"><StatusChip active={room.active} /></div></div>
     {!room.active && <p className="admin-notice"><ShieldAlert aria-hidden="true" />This room is inactive. Existing reservations and history are retained.</p>}
     <div className="admin-detail-grid"><section className="admin-detail-card"><h3>Room profile</h3><dl className="admin-info"><dt>Room ID</dt><dd className="admin-account-id">{room.id}</dd><dt>Capacity</dt><dd>{room.capacity === null ? 'Not set' : `${room.capacity} people`}</dd><dt>Location</dt><dd>{room.location ?? 'Not set'}</dd><dt>Amenities</dt><dd><AmenityTags room={room} /></dd></dl><div className="section-actions"><button type="button" className="quiet" disabled={locked} onClick={() => onOpen('edit')}>Edit room</button></div></section>
-      <section className="admin-detail-card"><h3>Reservation policy</h3><dl className="admin-info"><dt>Upcoming reservations</dt><dd>{room.futureBookingCount}</dd><dt>Office time</dt><dd>America/La_Paz (UTC−4)</dd><dt>Booking lengths</dt><dd>30, 60 or 90 min</dd></dl><div className="admin-action-row"><strong>Room status</strong><p>{room.active ? 'Deactivating prevents new reservations and retains existing bookings.' : 'Activating allows new reservations during opening hours.'}</p><button type="button" className={room.active ? 'destructive' : 'primary'} disabled={locked} onClick={() => onOpen(room.active ? 'deactivate' : 'activate')}>{room.active ? 'Deactivate room' : 'Activate room'}</button></div></section></div>
+      <section className="admin-detail-card"><h3>Reservation policy</h3><dl className="admin-info"><dt>Upcoming reservations</dt><dd>{room.futureBookingCount}</dd><dt>Office time</dt><dd>America/La_Paz (UTC−4)</dd><dt>Booking lengths</dt><dd>30, 60 or 90 min</dd></dl><div className="admin-action-row"><strong>Opening hours</strong>{locked ? <button className="quiet" disabled>Manage schedule</button> : <Link className="quiet action-link" to={`/admin/rooms/${encodeURIComponent(room.id)}/schedule`}>Manage schedule</Link>}</div><div className="admin-action-row"><strong>Room status</strong><p>{room.active ? 'Deactivating prevents new reservations and retains existing bookings.' : 'Activating allows new reservations during opening hours.'}</p><button type="button" className={room.active ? 'destructive' : 'primary'} disabled={locked} onClick={() => onOpen(room.active ? 'deactivate' : 'activate')}>{room.active ? 'Deactivate room' : 'Activate room'}</button></div></section></div>
   </>
 }
 
@@ -204,6 +205,15 @@ function RoomDirectory({ active, onSessionExpired, onPermissionDenied }: Pick<Pr
   </main>
 }
 export function AdminRooms({ allowed, active, visible, onSessionExpired, onPermissionDenied }: Props) {
+  const schedule = useMatch('/admin/rooms/:roomId/schedule')
+  const currentId = schedule?.params.roomId
+  const [lastId, setLastId] = useState(currentId)
+  if (currentId && lastId !== currentId) setLastId(currentId)
   if (!allowed) return visible && active ? <AccessDenied /> : null
-  return <RoomDirectory active={active && visible} onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />
+  const id = currentId ?? lastId
+  return <>
+    <RoomDirectory active={active && visible && !schedule} onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />
+    {id && <RoomSchedule active={active && visible && !!schedule} key={id} roomId={id}
+      onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />}
+  </>
 }

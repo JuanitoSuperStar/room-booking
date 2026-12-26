@@ -135,12 +135,15 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     for (const [path, method] of [
       ['/api/admin/rooms', 'get'], ['/api/admin/rooms', 'post'],
       ['/api/admin/rooms/{roomId}', 'get'], ['/api/admin/rooms/{roomId}', 'patch'],
+      ['/api/admin/rooms/{roomId}/schedule', 'get'], ['/api/admin/rooms/{roomId}/weekly', 'put'],
+      ['/api/admin/rooms/{roomId}/closures', 'post'], ['/api/admin/rooms/{roomId}/closures/{closureId}', 'get'],
+      ['/api/admin/rooms/{roomId}/closures/{closureId}', 'put'], ['/api/admin/rooms/{roomId}/closures/{closureId}', 'delete'],
       ['/api/admin/rooms/{roomId}/impact', 'post'], ['/api/admin/rooms/{roomId}/status', 'put'],
     ]) {
       const operation = contract.paths[path][method]
       assert.deepEqual(operation.security, [{ roomBookingSession: [] }])
       assert.match(operation.description, /fetch\(/)
-      for (const status of [method === 'post' && path.endsWith('/rooms') ? '201' : '200', '400','401','403','503']) {
+      for (const status of [method === 'post' && path.endsWith('/rooms') || method === 'post' && path.endsWith('/closures') ? '201' : '200', '400','401','403','503']) {
         assert.ok(operation.responses[status].content['application/json'].schema)
       }
       if (method !== 'get') {
@@ -157,7 +160,8 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     assert.deepEqual(Object.keys(availability.responses), ['200', '400', '401', '404', '503'])
     assert.equal(rooms.responses['200'].content['application/json'].example.length, 1)
     const daily = availability.responses['200'].content['application/json']
-    assert.deepEqual(daily.schema.properties.slots.items.properties.status.enum, ['available', 'occupied', 'past'])
+    assert.deepEqual(daily.schema.properties.slots.items.properties.status.enum, ['available', 'occupied', 'past', 'closed'])
+    assert.ok(daily.schema.properties.openWindows)
     assert.equal(daily.examples.weekday.value.slots.length, 20)
     assert.equal(daily.examples.weekend.value.openingHours, null)
     assert.deepEqual(daily.examples.weekend.value.slots, [])
@@ -393,7 +397,7 @@ test('administration validates inputs before directory commands and after author
       employeeId: actorId, sessionId: 'sid', generation: 0, role: auth,
       expiresAt: Date.now() + 1000, issuer: 'http://localhost:8080/realms/room-booking', subject: 'actor',
     }
-    req.roomBookingProfile = { permissions: auth === 'administrator' ? ['users:read', 'users:manage', 'rooms:read', 'rooms:manage'] : [] }
+    req.roomBookingProfile = { permissions: auth === 'administrator' ? ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage'] : [] }
     // The mock does not persist a browser session.
     Object.defineProperty(req.session, 'providerSid', { value: 'provider-sid', configurable: true })
     return 'valid'

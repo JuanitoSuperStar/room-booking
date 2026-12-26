@@ -17,6 +17,7 @@ export type RoomCommand =
 const errors: Record<string, string> = {
   INVALID_REQUEST: 'Check the room details and try again.', AUTHENTICATION_REQUIRED: 'Sign in to continue.',
   ADMIN_REQUIRED: 'Administrator access is required.', INVALID_ORIGIN: 'Invalid request origin.', ROOM_NOT_FOUND: 'Room not found.',
+  CLOSURE_CONFLICT: 'This closure overlaps an existing closure. Choose another interval.', CLOSURE_NOT_FOUND: 'This closure is no longer available.',
   STALE_ROOM: 'The room has changed. Reload the details and confirm again.', IMPACT_CHANGED: 'The affected reservations have changed. Preview the impact again.',
   ACTION_UNAVAILABLE: 'This action is unavailable for the current room.', IDEMPOTENCY_CONFLICT: 'The operation key was used for a different request.',
   IDENTITY_UNAVAILABLE: 'Identity verification is unavailable.', TEMPORARILY_UNAVAILABLE: 'The operation could not be confirmed. Retry using the same reference.',
@@ -98,7 +99,10 @@ export async function getRoom(id: string, signal: AbortSignal): Promise<RoomDeta
   return { ...result, futureBookingCount: integer(data.futureBookingCount) }
 }
 export async function previewDeactivation(roomId: string, version: number, reason: string, signal: AbortSignal): Promise<RoomImpact> {
-  const data = object(await request(`${roomPath(roomId)}/impact`, 200, signal, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, command: 'status', change: { active: false, reason } }) }))
+  return previewImpact(roomId, version, 'status', { active: false, reason }, signal)
+}
+export async function previewImpact(roomId: string, version: number, command: string, change: object, signal: AbortSignal): Promise<RoomImpact> {
+  const data = object(await request(`${roomPath(roomId)}/impact`, 200, signal, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, command, change }) }))
   if (data.roomId !== roomId || data.version !== version || !Array.isArray(data.affectedRanges)) return invalid()
   const affectedCount = integer(data.affectedCount), expiresAt = string(data.expiresAt)
   if (data.affectedRanges.length !== Math.min(affectedCount, 20) || !Number.isFinite(Date.parse(expiresAt))) return invalid()
@@ -114,4 +118,61 @@ export async function executeRoomCommand(command: RoomCommand, idempotencyKey: s
   const result = room(await request(path, command.action === 'create' ? 201 : 200, signal, { method, headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(command.body) }))
   if (command.action === 'create' && !result.active || command.action !== 'create' && result.id !== command.roomId) return invalid()
   return result
+}
+
+export type Hours = { startTime: string; endTime: string }
+export type Day = { weekday: number; windows: Hours[] }
+export type Closure = Hours & { id: string; date: string; kind: 'holiday' | 'maintenance' | 'other'; reason: string }
+export type Schedule = { roomId: string; version: number; weekly: Day[]; closures: Closure[] }
+export type ScheduleEdit =
+  | { command: 'weekly'; change: { weekly: Day[]; reason: string } }
+  | { command: 'closure_create'; change: Omit<Closure, 'id'> }
+  | { command: 'closure_update'; change: Omit<Closure, 'id'> & { closureId: string } }
+  | { command: 'closure_delete'; change: { closureId: string; reason: string } }
+
+function hours(value: unknown): Hours {
+  const item = object(value)
+  const startTime = string(item.startTime), endTime = string(item.endTime)
+  const grid = /^(?:[01]\d|2[0-3]):(?:00|30)$/
+  if (!grid.test(startTime) || !(grid.test(endTime) || endTime === '24:00') || startTime >= endTime) invalid()
+  return { startTime, endTime }
+}
+
+export async function getSchedule(roomId: string, from: string, to: string, signal: AbortSignal): Promise<Schedule> {
+  const data = object(await request(`${roomPath(roomId)}/schedule?${new URLSearchParams({ from, to })}`, 200, signal))
+  if (data.roomId !== roomId || data.timeZone !== 'America/La_Paz' || !Array.isArray(data.weekly) ||
+      data.weekly.length !== 7 || !Array.isArray(data.closures)) return invalid()
+  const weekly = data.weekly.map((value, index) => {
+    const day = object(value)
+    if (day.weekday !== index + 1 || !Array.isArray(day.windows)) return invalid()
+    const windows = day.windows.map(hours)
+    if (windows.some((w, i) => i > 0 && w.startTime <= windows[i - 1].endTime)) invalid()
+    return { weekday: index + 1, windows }
+  })
+  const closures = data.closures.map((value): Closure => {
+    const item = object(value)
+    const date = string(item.date), id = string(item.id), kind = item.kind
+    if (date < from || date > to || !/^[a-f0-9-]{36}$/i.test(id) ||
+        (kind !== 'holiday' && kind !== 'maintenance' && kind !== 'other')) return invalid()
+    return { ...hours(item), id, date, kind, reason: string(item.reason) }
+  })
+  return { roomId, version: integer(data.version, 1), weekly, closures }
+}
+
+export async function saveSchedule(roomId: string, edit: ScheduleEdit, impact: RoomImpact, key: string, signal: AbortSignal) {
+  const { command, change } = edit
+  const { closureId, ...fields } = 'closureId' in change ? change : { ...change, closureId: undefined }
+  const path = roomPath(roomId) + (command === 'weekly' ? '/weekly' : '/closures' + (closureId ? '/' + closureId : ''))
+  const method = command === 'closure_create' ? 'POST' : command === 'closure_delete' ? 'DELETE' : 'PUT'
+  const result = object(await request(path, method === 'POST' ? 201 : 200, signal, {
+    method, headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify({ ...fields, version: impact.version, impactToken: impact.impactToken }),
+  }))
+  if (result.roomId !== roomId || result.version !== impact.version + 1) invalid()
+  if (command === 'weekly' && !Array.isArray(result.weekly)) invalid()
+  if (command === 'closure_delete' && result.closureId !== closureId) invalid()
+  if (command === 'closure_create' || command === 'closure_update') {
+    const id = string(object(result.closure).id)
+    if (closureId && id !== closureId) invalid()
+  }
 }

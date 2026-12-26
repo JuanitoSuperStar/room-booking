@@ -30,7 +30,9 @@ export class NotificationsRepository implements OnApplicationShutdown {
                created_at AS "createdAt", read_at AS "readAt", room_name AS "roomName",
                to_char(starts_at AT TIME ZONE $2::text, 'YYYY-MM-DD') AS date,
                to_char(starts_at AT TIME ZONE $2::text, 'HH24:MI') AS "startTime",
-               to_char(ends_at AT TIME ZONE $2::text, 'HH24:MI') AS "endTime"
+               CASE WHEN (ends_at AT TIME ZONE $2::text)::date > (starts_at AT TIME ZONE $2::text)::date
+                 AND (ends_at AT TIME ZONE $2::text)::time = time '00:00' THEN '24:00'
+                 ELSE to_char(ends_at AT TIME ZONE $2::text, 'HH24:MI') END AS "endTime"
         FROM public.employee_notifications($1::uuid)
         ORDER BY created_at DESC, event_type ASC, id DESC
       `, [actor.employeeId, OFFICE_TIME_ZONE])

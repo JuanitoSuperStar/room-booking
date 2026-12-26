@@ -100,7 +100,7 @@ async function assertProfile(client, administrator, displayName) {
   assert.ok(profile.displayName.trim())
   if (displayName) assert.equal(profile.displayName, displayName)
   assert.deepEqual(profile.roles, administrator ? ['employee', 'administrator'] : ['employee'])
-  assert.deepEqual(profile.permissions, administrator ? ['users:read', 'users:manage', 'rooms:read', 'rooms:manage'] : [])
+  assert.deepEqual(profile.permissions, administrator ? ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage'] : [])
   return profile
 }
 

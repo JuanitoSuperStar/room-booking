@@ -1,6 +1,6 @@
 export type AppRole = 'employee' | 'administrator'
 export type AccessRole = AppRole
-export const ADMIN_PERMISSIONS = ['users:read', 'users:manage', 'rooms:read', 'rooms:manage'] as const
+export const ADMIN_PERMISSIONS = ['users:read', 'users:manage', 'rooms:read', 'rooms:manage', 'schedules:read', 'schedules:manage'] as const
 
 export function applicationRoles(value: unknown): AppRole[] | undefined {
   if (!Array.isArray(value) || !value.includes('employee') ||

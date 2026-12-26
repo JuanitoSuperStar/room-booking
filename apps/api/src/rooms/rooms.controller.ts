@@ -1,11 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common'
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import type { Request, Response } from 'express'
 import { SESSION_SECURITY_SCHEME } from '../auth/auth-openapi'
 import { adminOperationKey } from '../admin/admin-contract'
 import { RoomGuard } from './room-guard'
 import { parseAdminRoomQuery, parseAvailabilityDate, parseImpact, parseRoomChange, parseRoomFilters, roomId, roomRead, roomWrite, type RoomChange } from './room-contract'
-import { ApiRoomAvailability, ApiRoomsList, ApiAdminRoomList, ApiAdminRoomDetail, ApiRoomCommand, ApiRoomImpact } from './rooms-openapi'
+import { closureId, scheduleRange, schedulePreview, scheduleCommand, type ScheduleAction } from './schedule-contract'
+import { ApiSchedule, ApiClosureDetail, ApiScheduleCommand, ApiRoomAvailability, ApiRoomsList, ApiAdminRoomList, ApiAdminRoomDetail, ApiRoomCommand, ApiRoomImpact } from './rooms-openapi'
 import { RoomsService } from './rooms.service'
 
 @ApiTags('Rooms')
@@ -55,7 +56,7 @@ export class AdminRoomsController {
   @ApiRoomImpact()
   async impact(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('roomId') id: string, @Body() body: unknown) {
     roomWrite(req)
-    const result = await this.rooms.preview(req.roomBookingActor!, roomId(id), parseImpact(body))
+    const result = await this.rooms.preview(req.roomBookingActor!, roomId(id), req.body?.command === 'status' ? parseImpact(body) : schedulePreview(body))
     res.status(200)
     return result
   }
@@ -84,5 +85,53 @@ export class AdminRoomsController {
   @ApiRoomCommand('status')
   status(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('roomId') id: string, @Body() body: unknown) {
     return this.command(req, res, 'status', body, id)
+  }
+
+  @Get(':roomId/schedule')
+  @ApiSchedule()
+  schedule(@Req() req: Request, @Param('roomId') id: string) {
+    roomRead(req, true, true)
+    return this.rooms.schedule(req.roomBookingActor!, roomId(id), scheduleRange(req.query))
+  }
+
+  @Get(':roomId/closures/:closureId')
+  @ApiClosureDetail()
+  closure(@Req() req: Request, @Param('roomId') id: string, @Param('closureId') target: string) {
+    roomRead(req, true)
+    return this.rooms.schedule(req.roomBookingActor!, roomId(id), undefined, closureId(target))
+  }
+
+  private async saveSchedule(req: Request, res: Response, action: ScheduleAction) {
+    const key = adminOperationKey(req)
+    const id = roomId(req.params.roomId)
+    const { change, impactToken } = scheduleCommand(action, req.body, req.params.closureId === undefined ? undefined : closureId(req.params.closureId))
+    const receipt = await this.rooms.scheduleCommand(req.roomBookingActor!, key, id, change, impactToken)
+    res.status(receipt.status)
+    if (receipt.status === 201) res.setHeader('Location', `/api/admin/rooms/${id}/closures/${receipt.body.closure!.id}`)
+    return receipt.body
+  }
+
+  @Put(':roomId/weekly')
+  @ApiScheduleCommand('weekly')
+  weekly(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.saveSchedule(req, res, 'weekly')
+  }
+
+  @Post(':roomId/closures')
+  @ApiScheduleCommand('closure_create')
+  createClosure(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.saveSchedule(req, res, 'closure_create')
+  }
+
+  @Put(':roomId/closures/:closureId')
+  @ApiScheduleCommand('closure_update')
+  updateClosure(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.saveSchedule(req, res, 'closure_update')
+  }
+
+  @Delete(':roomId/closures/:closureId')
+  @ApiScheduleCommand('closure_delete')
+  deleteClosure(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.saveSchedule(req, res, 'closure_delete')
   }
 }

@@ -1,5 +1,4 @@
-import type { Availability } from '../availability/availability'
-import { SessionExpired } from '../availability/availability'
+import { effectiveWindows, SessionExpired, type Availability } from '../availability/availability'
 
 export const durations = [30, 60, 90] as const
 export type Duration = typeof durations[number]
@@ -30,10 +29,10 @@ export function timeAfter(startTime: string, duration: number) {
 }
 
 export function canReserve(schedule: Availability | undefined, startTime: string, duration: Duration) {
-  if (!schedule?.openingHours || startTime < schedule.openingHours.startTime ||
-      timeAfter(startTime, duration) > schedule.openingHours.endTime) return false
+  const endTime = timeAfter(startTime, duration)
+  if (!schedule || !effectiveWindows(schedule).some(window => startTime >= window.startTime && endTime <= window.endTime)) return false
   return Array.from({ length: duration / 30 }, (_, index) => timeAfter(startTime, index * 30))
-    .every(time => schedule.slots.some(slot => slot.startTime === time && slot.status === 'available'))
+    .every(time => schedule.slots.some(slot => slot.startTime === time && slot.endTime === timeAfter(time, 30) && slot.status === 'available'))
 }
 
 export class BookingRequestError extends Error {

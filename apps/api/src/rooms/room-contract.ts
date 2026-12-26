@@ -24,6 +24,8 @@ export const ROOM_ERRORS = {
   ADMIN_REQUIRED: [403, 'Administrator access is required.'],
   INVALID_ORIGIN: [403, 'Invalid request origin.'],
   ROOM_NOT_FOUND: [404, 'Room not found.'],
+  CLOSURE_NOT_FOUND: [404, 'Closure not found.'],
+  CLOSURE_CONFLICT: [409, 'This closure overlaps another closure.'],
   STALE_ROOM: [409, 'The room has changed. Reload and confirm again.'],
   IMPACT_CHANGED: [409, 'The affected reservations have changed. Preview the impact again.'],
   ACTION_UNAVAILABLE: [409, 'This action is unavailable for the current record.'],
@@ -37,18 +39,18 @@ export class RoomError extends HttpException {
   constructor(readonly code: RoomErrorCode) { super(roomErrorBody(code), ROOM_ERRORS[code][0]) }
 }
 
-function invalid(code: RoomErrorCode = 'INVALID_REQUEST'): never { throw new RoomError(code) }
-function object(value: unknown, allowed: readonly string[], code: RoomErrorCode = 'INVALID_REQUEST') {
+export function invalid(code: RoomErrorCode = 'INVALID_REQUEST'): never { throw new RoomError(code) }
+export function object(value: unknown, allowed: readonly string[], code: RoomErrorCode = 'INVALID_REQUEST') {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !allowed.includes(key))) invalid(code)
   return value as Record<string, unknown>
 }
-function text(value: unknown, min: number, max: number, code: RoomErrorCode = 'INVALID_REQUEST') {
+export function text(value: unknown, min: number, max: number, code: RoomErrorCode = 'INVALID_REQUEST') {
   if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f]/.test(value) || Buffer.from(value).toString() !== value) invalid(code)
   const trimmed = value.trim()
   if (Array.from(trimmed).length < min || Array.from(trimmed).length > max) invalid(code)
   return trimmed
 }
-function integer(value: unknown, max: number, code: RoomErrorCode = 'INVALID_REQUEST') {
+export function integer(value: unknown, max: number, code: RoomErrorCode = 'INVALID_REQUEST') {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > max) invalid(code)
   return value
 }
