@@ -99,6 +99,13 @@
       "when": 1798134651559,
       "tag": "0013_booking_email_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798134651560,
+      "tag": "0014_notification_preferences",
+      "breakpoints": true
     }
   ]
 }

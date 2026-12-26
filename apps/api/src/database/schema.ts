@@ -186,6 +186,19 @@ export const notifications = pgTable(
   ],
 )
 
+export const notificationPreferences = pgTable('notification_preferences', {
+  employeeId: uuid('employee_id').primaryKey().references(() => employees.id, { onDelete: 'cascade' }),
+  version: integer('version').default(1).notNull(),
+  confirmation: boolean('confirmation').default(true).notNull(),
+  cancellation: boolean('cancellation').default(true).notNull(),
+  reschedule: boolean('reschedule').default(true).notNull(),
+  reminder: boolean('reminder').default(false).notNull(),
+  reminderMinutes: integer('reminder_minutes').default(30).notNull(),
+}, table => [
+  check('notification_preferences_version_positive', sql`${table.version} > 0`),
+  check('notification_preferences_lead', sql`${table.reminderMinutes} IN (15,30,60)`),
+])
+
 export const bookingEmailJobs = pgTable('booking_email_jobs', {
   id: uuid('id').defaultRandom().primaryKey(),
   eventId: uuid('event_id').notNull().references(() => bookingEvents.id, { onDelete: 'cascade' }),
@@ -193,6 +206,7 @@ export const bookingEmailJobs = pgTable('booking_email_jobs', {
   recipientRevision: integer('recipient_revision').notNull(),
   channel: text('channel').default('email').notNull(),
   state: text('state').default('pending').notNull(),
+  retrySuppressed: boolean('retry_suppressed').default(false).notNull(),
   attempts: integer('attempts').default(0).notNull(),
   claimToken: uuid('claim_token'),
   leaseUntil: timestamp('lease_until', { withTimezone: true }),

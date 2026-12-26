@@ -275,6 +275,18 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.equal(response.headers.get('cache-control'), 'no-store')
       assert.deepEqual(await response.json(), operation.responses['401'].content['application/json'].example)
     }
+    const preferences = contract.paths['/api/notifications/preferences']
+    const fields = preferences.put.requestBody.content['application/json'].schema
+    assert.equal(fields.additionalProperties, false)
+    assert.deepEqual(fields.properties.reminderMinutes.enum, [15, 30, 60])
+    assert.equal(preferences.put.responses['409'].content['application/json'].example.code, 'STALE_PREFERENCES')
+    assert.equal(preferences.get.responses['200'].content['application/json'].example.reminder, false)
+    for (const [method, operation] of Object.entries(preferences)) {
+      assert.deepEqual(operation.security, [{ roomBookingSession: [] }])
+      const response = await fetch(base + '/api/notifications/preferences', { method: method.toUpperCase() })
+      assert.equal(response.status, 401)
+      assert.equal(response.headers.get('cache-control'), 'private, no-store')
+    }
     const malformedNotification = await fetch(base + '/api/notifications/%FF/read', { method: 'PATCH' })
     assert.equal(malformedNotification.status, 401)
     assert.deepEqual(await malformedNotification.json(), mark.responses['401'].content['application/json'].example)

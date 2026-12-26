@@ -1,6 +1,7 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common'
 import { Pool } from 'pg'
 import { withActorTransaction, type SessionActor } from '../auth/session-state'
+import type { Preferences } from './preferences'
 import { notificationError } from './notification-errors'
 
 type Notification = {
@@ -30,6 +31,27 @@ export class NotificationsRepository implements OnApplicationShutdown {
       const items = rows.map(({ snapshot, ...event }) => ({ ...event, ...snapshot }))
       return { items, unreadCount: items.filter(item => item.readAt === null).length }
     })
+  }
+
+  async preferences(actor: SessionActor, update?: Preferences): Promise<Preferences> {
+    try {
+      const query = update
+        ? 'SELECT public.save_notification_preferences($1,$2,$3,$4,$5,$6,$7) AS settings'
+        : 'SELECT public.employee_notification_preferences($1) AS settings'
+      const params = update
+        ? [actor, update.version, update.confirmation, update.cancellation, update.reschedule, update.reminder, update.reminderMinutes]
+        : [actor]
+      const { rows } = await this.pool.query<{ settings: Preferences }>(query, params)
+      return rows[0].settings
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'P0001') {
+        switch (error.message) {
+          case 'AUTHENTICATION_REQUIRED': case 'INVALID_PREFERENCES': case 'STALE_PREFERENCES':
+            throw notificationError(error.message)
+        }
+      }
+      throw notificationError('IDENTITY_UNAVAILABLE')
+    }
   }
 
   async markRead(actor: SessionActor, notificationId: string) {

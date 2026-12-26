@@ -1378,3 +1378,51 @@ test('room management binds impact to the actor, room and current reservations, 
   await signOut(admin)
   await signOut(employee)
 })
+
+test('email preferences are private, versioned and reject invalid replacement requests', async t => {
+  const first = browser(), second = browser()
+  const owner = await disposableUser(t, ['employee'])
+  const other = await disposableUser(t, ['employee'])
+  await signIn(first, owner.username, owner.password)
+  const otherId = await signIn(second, other.username, other.password)
+  const url = origin + '/api/notifications/preferences'
+  const defaults = { version: 1, confirmation: true, cancellation: true, reschedule: true, reminder: false, reminderMinutes: 30 }
+  const put = (body, headers = {}) => ({
+    method: 'PUT', headers: { Origin: origin, 'Content-Type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  })
+  async function check(response, status, code) {
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'private, no-store')
+    const body = await response.json()
+    if (code) assert.equal(body.code, code)
+    return body
+  }
+  await check(await browser().visit(url), 401, 'AUTHENTICATION_REQUIRED')
+  await check(await browser().visit(url, put('{')), 401, 'AUTHENTICATION_REQUIRED')
+  assert.deepEqual(await check(await first.visit(url), 200), defaults)
+  await check(await first.visit(url + '?employeeId=' + otherId), 400, 'INVALID_PREFERENCES')
+  await check(await first.visit(url, put(defaults, { Origin: 'http://other.example.test' })), 403, 'INVALID_ORIGIN')
+  for (const body of [
+    { ...defaults, employeeId: otherId }, { ...defaults, email: 'other@example.test' },
+    { ...defaults, confirmation: 1 }, { ...defaults, reminderMinutes: 20 }, { ...defaults, version: 0 },
+    { ...defaults, version: 1.5 }, { ...defaults, reminder: undefined }, [],
+    JSON.stringify(defaults).replace('"version":1', '"version":1,"version":1'), '{',
+  ]) await check(await first.visit(url, put(body)), 400, 'INVALID_PREFERENCES')
+  await check(await first.visit(url, put(defaults, { 'Content-Type': 'text/plain' })), 400, 'INVALID_PREFERENCES')
+  const changes = [{ ...defaults, reminder: true, reminderMinutes: 60 }, { ...defaults, reschedule: false }]
+  const results = await Promise.all(changes.map(input => first.visit(url, put(input))))
+  const winner = results.findIndex(response => response.status === 200)
+  assert.notEqual(winner, -1)
+  const saved = { ...changes[winner], version: 2 }
+  assert.deepEqual(await check(results[winner], 200), saved)
+  await check(results[1 - winner], 409, 'STALE_PREFERENCES')
+  assert.deepEqual(await check(await first.visit(url, put(changes[winner])), 200), saved)
+  assert.deepEqual(await check(await first.visit(url, put(saved)), 200), saved)
+  assert.deepEqual(await check(await second.visit(url), 200), defaults)
+  await signOut(first)
+  await signIn(first, owner.username, owner.password)
+  assert.deepEqual(await check(await first.visit(url), 200), saved)
+  await signOut(first)
+  await signOut(second)
+})

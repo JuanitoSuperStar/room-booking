@@ -654,3 +654,113 @@ test('mail worker cannot access private tables or operator recovery', async () =
     has_function_privilege('room_booking_app','public.claim_booking_email()','EXECUTE') AS app_claim`)
   assert.deepEqual(grants, { employees: false, bookings: false, queue: false, recovery: false, claim: true, app_claim: false })
 })
+
+const defaultPreferences = {
+  version: 1, confirmation: true, cancellation: true, reschedule: true, reminder: false, reminderMinutes: 30,
+}
+async function readPreferences(actor) {
+  return (await pool.query('SELECT public.employee_notification_preferences($1) AS settings', [actor])).rows[0].settings
+}
+async function savePreferences(actor, input) {
+  const values = [actor, input.version, input.confirmation, input.cancellation, input.reschedule, input.reminder, input.reminderMinutes]
+  return (await pool.query('SELECT public.save_notification_preferences($1,$2,$3,$4,$5,$6,$7) AS settings', values)).rows[0].settings
+}
+
+test('concurrent preference saves preserve ownership, versioning and identical retries', async t => {
+  const { actor, otherActor } = await createBookingFixtures(t)
+  assert.deepEqual(await readPreferences(actor), defaultPreferences)
+  assert.deepEqual(await savePreferences(actor, defaultPreferences), defaultPreferences)
+  const updates = [
+    { ...defaultPreferences, confirmation: false },
+    { ...defaultPreferences, cancellation: false, reminder: true, reminderMinutes: 15 },
+  ]
+  const results = await Promise.allSettled(updates.map(input => savePreferences(actor, input)))
+  const winner = results.findIndex(result => result.status === 'fulfilled')
+  assert.notEqual(winner, -1)
+  assert.equal(results[1 - winner].reason?.message, 'STALE_PREFERENCES')
+  const saved = { ...updates[winner], version: 2 }
+  assert.deepEqual(await savePreferences(actor, updates[winner]), saved)
+  assert.deepEqual(await savePreferences(actor, saved), saved)
+  assert.deepEqual(await readPreferences(otherActor), defaultPreferences)
+  await assert.rejects(savePreferences({ ...actor, employeeId: otherActor.employeeId }, saved), { message: 'AUTHENTICATION_REQUIRED' })
+  await assert.rejects(savePreferences(actor, { ...saved, reminderMinutes: 20 }), { message: 'INVALID_PREFERENCES' })
+  assert.deepEqual(await savePreferences(actor, { ...saved, reminderMinutes: 60 }), { ...saved, version: 3, reminderMinutes: 60 })
+  await assert.rejects(savePreferences(actor, { ...saved, version: 1, reminderMinutes: 60 }), { message: 'STALE_PREFERENCES' })
+})
+
+test('opting out suppresses claimed and queued mail, preserves inbox and prevents future mail', async t => {
+  await assertIsolatedQueue()
+  const { actor, employeeId, roomId, otherRoomId } = await createBookingFixtures(t)
+  const digest = 'b'.repeat(64)
+  await pool.query(`UPDATE employees SET recipient_digest=$2,recipient_client_id='client-a',
+    last_verified_sign_in_at=clock_timestamp() WHERE id=$1`, [employeeId, digest])
+  const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '09:00', '09:30')
+  const { rows: [{ job }] } = await pool.query('SELECT public.claim_booking_email() AS job')
+  await pool.query(moveSql, [actor, randomUUID(), 'a'.repeat(64), booking.id, otherRoomId, '2030-01-07', '10:00'])
+  await pool.query('UPDATE notifications SET read_at=clock_timestamp() WHERE booking_id=$1', [booking.id])
+  const readInbox = async () => (await pool.query('SELECT * FROM notifications WHERE booking_id=$1 ORDER BY event_type', [booking.id])).rows
+  const before = await readInbox()
+  const disabled = { ...defaultPreferences, confirmation: false, cancellation: false, reschedule: false }
+  await savePreferences(actor, disabled)
+  assert.deepEqual(await readInbox(), before)
+  await pool.query('UPDATE bookings SET canceled_at=clock_timestamp() WHERE id=$1', [booking.id])
+  await insertBooking(pool, roomId, employeeId, '11:00', '11:30')
+  await savePreferences(actor, { ...defaultPreferences, version: 2 })
+  const { rows: [result] } = await pool.query("SELECT public.authorize_booking_email($1,$2,$3,'employee') AS event",
+    [job.id, job.token, digest])
+  assert.equal(result.event, null)
+  const { rows } = await pool.query('SELECT state, claim_token FROM booking_email_jobs WHERE employee_id=$1', [employeeId])
+  assert.deepEqual(rows, [{ state: 'suppressed', claim_token: null }, { state: 'suppressed', claim_token: null }])
+  assert.equal((await readInbox()).length, 3)
+  await insertBooking(pool, roomId, employeeId, '12:00', '12:30')
+  const { rows: [fresh] } = await pool.query("SELECT count(*) FROM booking_email_jobs WHERE employee_id=$1 AND state='pending'", [employeeId])
+  assert.equal(fresh.count, '1')
+})
+
+test('preferences remain private to the application functions', async () => {
+  const { rows: [grants] } = await pool.query(`SELECT
+    has_table_privilege('room_booking_app','public.notification_preferences','SELECT,INSERT,UPDATE,DELETE') AS app_table,
+    has_table_privilege('room_booking_mail','public.notification_preferences','SELECT,INSERT,UPDATE,DELETE') AS mail_table,
+    has_function_privilege('room_booking_app','public.employee_notification_preferences(jsonb)','EXECUTE') AS app_read,
+    has_function_privilege('room_booking_mail','public.employee_notification_preferences(jsonb)','EXECUTE') AS mail_read`)
+  assert.deepEqual(grants, { app_table: false, mail_table: false, app_read: true, mail_read: false })
+})
+
+test('opt-out fences retries across dispatch and reconciliation without losing delivery evidence', async t => {
+  await assertIsolatedQueue()
+  const { actor, employeeId, roomId } = await createBookingFixtures(t)
+  const digest = 'a'.repeat(64)
+  await pool.query(`UPDATE employees SET recipient_digest=$2,recipient_client_id='client-a',
+    last_verified_sign_in_at=clock_timestamp() WHERE id=$1`, [employeeId, digest])
+  const claim = async () => (await pool.query('SELECT public.claim_booking_email() AS job')).rows[0].job
+  let version = 1
+  const optOutAndBack = async () => {
+    await savePreferences(actor, { ...defaultPreferences, version: version++, confirmation: false })
+    await savePreferences(actor, { ...defaultPreferences, version: version++ })
+  }
+  for (const [index, outcome] of ['retry-first', 'retry-after', 'accepted', 'uncertain', 'lost', 'uncertain-first'].entries()) {
+    await insertBooking(pool, roomId, employeeId, `${10 + index}:00`, `${10 + index}:30`)
+    const job = await claim()
+    const { rows: [authorized] } = await pool.query("SELECT public.authorize_booking_email($1,$2,$3,'employee') AS event",
+      [job.id, job.token, digest])
+    assert.equal(authorized.event.type, 'BOOKING_CONFIRMED')
+    const finish = result => pool.query('SELECT public.finish_booking_email($1,$2,$3)', [job.id, job.token, result])
+    const state = async () => (await pool.query('SELECT state FROM booking_email_jobs WHERE id=$1', [job.id])).rows[0].state
+    if (outcome === 'retry-first') await finish('retry')
+    if (outcome === 'uncertain-first') await finish('uncertain')
+    await optOutAndBack()
+    if (outcome === 'retry-after') await finish('retry')
+    if (outcome === 'accepted') await finish('accepted')
+    if (outcome === 'uncertain') await finish('uncertain')
+    if (outcome === 'lost') {
+      await pool.query("UPDATE booking_email_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [job.id])
+      assert.equal(await claim(), null)
+    }
+    if (['uncertain', 'lost', 'uncertain-first'].includes(outcome)) {
+      assert.equal(await state(), 'uncertain')
+      await pool.query("SELECT public.reconcile_booking_email($1,'not_accepted')", [job.id])
+    }
+    assert.equal(await state(), outcome === 'accepted' ? 'accepted' : 'suppressed')
+    assert.equal(await claim(), null)
+  }
+})

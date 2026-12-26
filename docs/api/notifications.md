@@ -74,15 +74,49 @@ console.log(response.status)
 
 HTTP 204 has an empty body. It marks the employee's unread records visible to the update statement. Already-read records keep their first-read timestamp. Events committed after that statement's snapshot remain unread. Empty or repeated requests succeed. The browser refreshes the inbox after a successful mutation.
 
+## Email preferences
+
+The signed-in employee owns these settings. `GET /api/notifications/preferences` returns the complete representation. New and existing employees start with booking event email enabled, reminders disabled and a 30-minute lead. Both routes return `Cache-Control: private, no-store`.
+
+```json
+{
+  "version": 1,
+  "confirmation": true,
+  "cancellation": true,
+  "reschedule": true,
+  "reminder": false,
+  "reminderMinutes": 30
+}
+```
+
+Use `PUT /api/notifications/preferences` with the exact application Origin and a complete JSON body. Omit query parameters, recipient details and employee IDs. Each switch is a boolean. The lead must be 15, 30 or 60 minutes even when reminders are off.
+
+```js
+const path = '/api/notifications/preferences'
+const settings = await (await fetch(path)).json()
+const response = await fetch(path, {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ ...settings, confirmation: false }),
+})
+console.log(response.status, await response.json())
+```
+
+HTTP 200 returns the saved values. A change increments the version. An unchanged save or a retry of the immediately preceding version with matching values returns the current version. On HTTP 409 reload the latest settings and review the changes before saving.
+
+Turning off an event category suppresses pending and claimed email jobs in the same transaction. Re-enabling it applies to new events. An authorized SMTP attempt may finish. An opt-out prevents retries of that event even if the employee opts in again. Uncertain delivery still requires operator review. The inbox and read timestamps remain independent of email settings.
+
 ## Error responses
 
 All listed errors have the JSON shape `{code, message}`.
 
 | Status | Code | When |
 | --- | --- | --- |
+| 400 Bad Request | `INVALID_PREFERENCES` | Invalid preference body, content type or query. |
+| 409 Conflict | `STALE_PREFERENCES` | A preference update conflicts with the current version. |
 | 400 Bad Request | `INVALID_NOTIFICATION` | Invalid notification UUID, unexpected request body or query parameters. |
 | 401 Unauthorized | `AUTHENTICATION_REQUIRED` | Missing, expired or revoked employee session. |
-| 403 Forbidden | `INVALID_ORIGIN` | Missing or different Origin for a PATCH request. |
+| 403 Forbidden | `INVALID_ORIGIN` | Missing or different Origin for a PATCH or PUT request. |
 | 404 Not Found | `NOTIFICATION_NOT_FOUND` | Notification is unknown or belongs to another employee. |
 | 503 Service Unavailable | `IDENTITY_UNAVAILABLE` | The identity provider cannot verify the current session. Retry when available. |
 

@@ -1,10 +1,11 @@
-import { Controller, Get, HttpCode, Param, Patch, Req, UseGuards } from '@nestjs/common'
+import { Controller, Get, HttpCode, Param, Patch, Put, Req, UseGuards } from '@nestjs/common'
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import type { Request } from 'express'
 import { SESSION_SECURITY_SCHEME } from '../auth/auth-openapi'
 import { NotificationGuard } from './notification-guard'
 import { notificationError } from './notification-errors'
-import { ApiListNotifications, ApiMarkNotification, ApiMarkAllNotifications } from './notifications-openapi'
+import { ApiListNotifications, ApiMarkNotification, ApiMarkAllNotifications, ApiPreferences } from './notifications-openapi'
+import { parsePreferences } from './preferences'
 import { NotificationsRepository } from './notifications.repository'
 
 @ApiTags('Notifications')
@@ -18,6 +19,18 @@ export class NotificationsController {
   @ApiListNotifications()
   list(@Req() req: Request) {
     return this.notifications.list(req.roomBookingActor!)
+  }
+
+  @Get('preferences')
+  @ApiPreferences(false)
+  preferences(@Req() req: Request) {
+    return this.notifications.preferences(req.roomBookingActor!)
+  }
+
+  @Put('preferences')
+  @ApiPreferences(true)
+  savePreferences(@Req() req: Request) {
+    return this.notifications.preferences(req.roomBookingActor!, parsePreferences(req.body))
   }
 
   @Patch('read-all')
