@@ -1,9 +1,10 @@
 import type { SchemaObject } from '@nestjs/swagger'
 import { applyDecorators } from '@nestjs/common'
 import {
-  ApiBadRequestResponse, ApiForbiddenResponse, ApiHeader, ApiNoContentResponse,
+  ApiBadRequestResponse, ApiBody, ApiConflictResponse, ApiForbiddenResponse, ApiHeader, ApiNoContentResponse,
   ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiUnauthorizedResponse, ApiServiceUnavailableResponse,
 } from '@nestjs/swagger'
+import { reminderOptions } from './preferences'
 import { notificationErrorExample, type NotificationErrorCode } from './notification-errors'
 
 const example = {
@@ -155,5 +156,47 @@ export function ApiMarkAllNotifications() {
     unauthorized,
     unavailable,
     forbidden,
+  )
+}
+
+const preferencesExample = {
+  version: 1, confirmation: true, cancellation: true, reschedule: true, reminder: false, reminderMinutes: 30,
+}
+const preferenceProperties = {
+  version: { type: 'integer', minimum: 1, maximum: 2147483647 },
+  confirmation: { type: 'boolean' }, cancellation: { type: 'boolean' },
+  reschedule: { type: 'boolean' }, reminder: { type: 'boolean' },
+  reminderMinutes: { type: 'integer', enum: reminderOptions },
+}
+const preferenceSchema: SchemaObject = {
+  type: 'object', additionalProperties: false, required: Object.keys(preferenceProperties), properties: preferenceProperties,
+}
+
+export function ApiPreferences(write: boolean) {
+  const body = { ...preferencesExample, confirmation: false, reminder: true }
+  return applyDecorators(
+    ApiOperation({
+      summary: write ? 'Replace personal email preferences' : 'Get personal email preferences',
+      description: [
+        write ? 'Send all fields and the last version. A stale change requires a fresh read.' : 'Read the signed-in employee’s settings.',
+        '', '```js',
+        write ? `const response = await fetch('/api/notifications/preferences', {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(${JSON.stringify(body)})
+})` : "const response = await fetch('/api/notifications/preferences')",
+        'console.log(response.status, await response.json())', '```',
+      ].join('\n'),
+    }),
+    ApiOkResponse({
+      description: 'Current personal email preferences.',
+      content: { 'application/json': { schema: preferenceSchema, example: write ? { ...body, version: 2 } : preferencesExample } },
+    }),
+    ApiBadRequestResponse(errorResponse('INVALID_PREFERENCES', 'Invalid settings, body or query parameters.')),
+    unauthorized,
+    unavailable,
+    ...(write ? [
+      origin, forbidden, ApiBody({ required: true, schema: { ...preferenceSchema, example: body } }),
+      ApiConflictResponse(errorResponse('STALE_PREFERENCES', 'Reload preferences and review the latest version.')),
+    ] : []),
   )
 }

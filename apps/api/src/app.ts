@@ -100,7 +100,7 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
     const jsonOptions = {
       limit: '100kb',
       verify(req: Request, _res: Response, buffer: Buffer, encoding: string) {
-        if (!/^\/api\/(?:admin\/(?:users|operations|rooms|bookings|audit)|bookings)(?:\/|\?|$)/i.test(req.originalUrl)) return
+        if (!/^\/api\/(?:admin\/(?:users|operations|rooms|bookings|audit)|bookings|notifications\/preferences)(?:\/|\?|$)/i.test(req.originalUrl)) return
         try {
           if (hasRepeatedJsonFields(new TextDecoder(encoding, { fatal: true }).decode(buffer))) {
             req.roomBookingInvalidAdminInput = true
@@ -130,7 +130,8 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
       const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
       const list = ['GET', 'HEAD'].includes(req.method) && req.path === '/'
       const markRead = req.method === 'PATCH' && /^\/(?:read-all|[^/]+\/read)\/?$/i.test(req.path)
-      if ((list || markRead) && typeof status === 'number' && status >= 400 && status < 500) {
+      const preferences = req.method === 'PUT' && /^\/preferences\/?$/i.test(req.path)
+      if ((list || markRead || preferences) && typeof status === 'number' && status >= 400 && status < 500) {
         req.body = undefined
         next()
       } else {

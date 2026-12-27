@@ -3,7 +3,7 @@ import { normalizeEmail } from '../auth/email-address'
 
 type Interval = { roomName: string; date: string; startTime: string; endTime: string }
 export type BookingEvent = {
-  type: 'BOOKING_CONFIRMED' | 'BOOKING_RESCHEDULED' | 'BOOKING_CANCELED'
+  type: 'BOOKING_REMINDER' | 'BOOKING_CONFIRMED' | 'BOOKING_RESCHEDULED' | 'BOOKING_CANCELED'
   current: Interval
   previous: Interval | null
   admin: boolean
@@ -20,6 +20,7 @@ function interval(snapshot: Interval) {
 export function bookingMessage(event: BookingEvent, origin: string) {
   const current = interval(event.current)
   const subjects = {
+    BOOKING_REMINDER: 'Upcoming booking',
     BOOKING_CONFIRMED: 'Booking confirmed',
     BOOKING_CANCELED: 'Booking canceled',
     BOOKING_RESCHEDULED: 'Booking rescheduled',

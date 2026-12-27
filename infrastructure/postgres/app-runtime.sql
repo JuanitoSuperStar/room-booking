@@ -81,3 +81,5 @@ GRANT USAGE ON SCHEMA public TO room_booking_mail;
 GRANT EXECUTE ON FUNCTION public.claim_booking_email() TO room_booking_mail;
 GRANT EXECUTE ON FUNCTION public.authorize_booking_email(uuid,uuid,text,text) TO room_booking_mail;
 GRANT EXECUTE ON FUNCTION public.finish_booking_email(uuid,uuid,text) TO room_booking_mail;
+GRANT EXECUTE ON FUNCTION public.employee_notification_preferences(jsonb) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.save_notification_preferences(jsonb,integer,boolean,boolean,boolean,boolean,integer) TO room_booking_app;

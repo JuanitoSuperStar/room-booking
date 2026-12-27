@@ -1,6 +1,8 @@
 import { HttpException } from '@nestjs/common'
 
 const errors = {
+  INVALID_PREFERENCES: { status: 400, message: 'The notification preferences are invalid.' },
+  STALE_PREFERENCES: { status: 409, message: 'Your preferences changed. Reload and review them before saving.' },
   INVALID_NOTIFICATION: { status: 400, message: 'The notification request is invalid.' },
   AUTHENTICATION_REQUIRED: { status: 401, message: 'Sign in to access notifications.' },
   IDENTITY_UNAVAILABLE: { status: 503, message: 'Identity verification is unavailable.' },
