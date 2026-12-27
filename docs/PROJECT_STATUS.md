@@ -4,10 +4,10 @@ Start here when switching Codex chats or moving to another computer.
 
 ## What to review first
 
-1. Open the [Room Booking V1 board](https://github.com/users/JuanitoSuperStar/projects/2/views/1). Look in **In Progress** and **In Review** for work already under way, then in **Todo** for the next agreed ticket.
+1. Open the [Room Booking board](https://github.com/users/JuanitoSuperStar/projects/2/views/1). Look in **In Progress** and **In Review** for work already under way, then in **Todo** for the next agreed ticket.
 2. Open the relevant issue. Read its description and latest updates for the acceptance checks, decisions, blockers, and the next action. Follow its pull request for the branch, file changes, and CI results.
 3. Check the local checkout with `git status --short --branch`. Compare it with the issue or pull request before editing. On a new computer, clone the private repository with your GitHub account and open that clone as the local project in Codex.
-4. Read the [V1 acceptance criteria](v1-acceptance-criteria.md) for the agreed product behavior. For booking creation, also read the [create-booking contract](api/create-booking.md).
+4. Read the [V2 validation record](v2-validation.md) and the [V1 acceptance criteria](v1-acceptance-criteria.md) for the agreed product behavior. For booking creation, also read the [create-booking contract](api/create-booking.md).
 
 ## V1 handoff
 
@@ -20,7 +20,7 @@ The employee-facing V1 implements the [seven acceptance criteria](v1-acceptance-
 
 The two original infrastructure follow-ups are complete: [Docker web smoke #8](https://github.com/JuanitoSuperStar/room-booking/issues/8) and [Docker-free preview #9](https://github.com/JuanitoSuperStar/room-booking/issues/9). CI runs the build and frontend suite, database verification, the post-Compose web smoke, and the Keycloak integration checks.
 
-For development, start from the current `main` branch or the release tag recorded in #32, then follow the README. Track further enhancements and regressions in GitHub issues with their own acceptance checks.
+For development, start from the current `main` branch and follow the README. The release tag recorded in #32 identifies the V1 upgrade baseline. Track further enhancements and regressions in GitHub issues with their own acceptance checks.
 
 ## V2 roadmap
 
@@ -45,11 +45,15 @@ The following tickets are complete. The linked contracts describe the current AP
 
 [PR #61](https://github.com/JuanitoSuperStar/room-booking/pull/61) removed a duplicate room reactivation from the administration integration test. Both `foundation` and `keycloak-existing-volume` passed on [main at `3262926`](https://github.com/JuanitoSuperStar/room-booking/actions/runs/51904461990), including authentication and directory checks after the V1 upgrade.
 
-### Next ticket
+### Booking email and reminders
 
-Start from current `main` with [#46, design email notification delivery and preferences](https://github.com/JuanitoSuperStar/room-booking/issues/46). Its prerequisites, #35 and #39, are complete. Agree on recipient eligibility, employee preferences, durable delivery and retries, reminder timing, and upgrade behavior before implementation. Preserve the personal inbox and keep booking outcomes independent of mail delivery.
+- [#46](https://github.com/JuanitoSuperStar/room-booking/issues/46) approved the [email and preferences design](v2/email-notifications.md) in [PR #63](https://github.com/JuanitoSuperStar/room-booking/pull/63).
+- [#47](https://github.com/JuanitoSuperStar/room-booking/issues/47) added owner-only booking emails and the [delivery worker](booking-email.md) in [PR #64](https://github.com/JuanitoSuperStar/room-booking/pull/64).
+- [#48](https://github.com/JuanitoSuperStar/room-booking/issues/48) added [private preferences](api/notifications.md#email-preferences) and reminders in [PR #65](https://github.com/JuanitoSuperStar/room-booking/pull/65).
 
-[#47](https://github.com/JuanitoSuperStar/room-booking/issues/47) depends on #46 for booking event emails. [#48](https://github.com/JuanitoSuperStar/room-booking/issues/48) depends on both for reminders and preferences. [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45) follows with V2 validation and release.
+### V2 release validation
+
+[PR #66](https://github.com/JuanitoSuperStar/room-booking/pull/66) covers the [V2 validation record](v2-validation.md), browser screenshots, room deactivation regression and release preparation. The initial checks ran on `main` at `cdfd40e`. Use [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45) for the exact accepted commit, final CI runs and publication details for the planned [v2.0.0 release](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.0.0).
 
 ## Record progress before switching contexts
 

@@ -62,7 +62,7 @@ const response = await fetch('/api/bookings/1f67f1fc-77ea-414f-abad-31c0820cfddb
 })
 ```
 
-Send all five fields with the current version and exact application Origin. The destination must be active, future and open throughout the proposed interval. An inactive original room is eligible for a move. The original interval may overlap the proposal. A successful response is HTTP 200 with the updated history item, including the same ID and title and an incremented version. One change event and one inbox notification commit atomically.
+Send all five fields with the current version and exact application Origin. The destination must be active, future and open throughout the proposed interval. An inactive original room is eligible for a move. The original interval may overlap the proposal. A successful response is HTTP 200 with the updated history item, including the same ID and title and an incremented version. One change event and one inbox notification commit atomically. The move supersedes the previous reminder and schedules an eligible replacement. The transaction queues one change email when the owner qualifies under [email preferences](notifications.md#email-preferences).
 
 Retry an uncertain response with the identical key and payload. A successful replay returns the original receipt. For a changed request use a new key. A rejected change leaves the original intact.
 

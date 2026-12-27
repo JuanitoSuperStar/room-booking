@@ -24,6 +24,10 @@ Local verification used Linux, Node.js 26.6.0, npm 12.2.3, Docker 29.7.2 and Com
 
 Two local parallel runs failed in the room deactivation test at `apps/web/test/admin-rooms.test.tsx` lines 172 and 166. The first coincided with a Docker build. The second ran after the build. All 11 room tests passed in isolation, all 79 web tests passed serially, and a subsequent unchanged `npm test` passed. A controlled click on the first interactive checkbox reproduced the failure at line 166. The passive effect cleared the selection after the click, leaving the submit button disabled. [The correction](https://github.com/JuanitoSuperStar/room-booking/commit/8e9430f) resets confirmation before the preview becomes interactive. The regression checks the first click, a fresh preview after a conflict and a changed reason. Two complete runs of `npm test` passed after the change. An earlier parallel run also failed at the file level in `booking.test.tsx`. That failure did not recur in the final runs.
 
+## Mail transport interruption
+
+On the isolated stack, a booking created while Mailpit was stopped returned HTTP 201 and produced one personal inbox event. The first delivery attempt left the job pending. After Mailpit restarted, the second attempt reached the accepted state. Mailpit captured exactly one confirmation for the owner, and the inbox still contained one event.
+
 ## Browser walkthrough
 
 Chrome used separate browser contexts for two demo employees and an administrator on the isolated Compose stack. Screenshots show only demo accounts and test reservations. Desktop used 1440 × 960 and mobile used 390 × 844. The room status check used the rebuilt application with the confirmation fix.
@@ -36,6 +40,8 @@ Chrome used separate browser contexts for two demo employees and an administrato
 | Rooms | Added a closure in Andes with impact confirmation. In the rebuilt app, confirmed the first preview for Tunari, deactivated the room and activated it again. | [Schedule](screenshots/v2-schedule.jpg) · [Deactivation](screenshots/v2-deactivation.jpg) |
 | Booking operations | Verified that the administrator could see the interval without the employee's title. Canceled the moved booking, checked the audit entry and confirmed the employee inbox showed administrative cancellation. | [Bookings](screenshots/v2-admin-bookings.jpg) · [Audit](screenshots/v2-audit.jpg) · [Inbox](screenshots/v2-inbox.jpg) |
 
-## Remaining validation
+## Release record
 
-Review startup, API docs and the handoff. Align version metadata, confirm CI on the accepted main commit and record the release URL in #45.
+[PR #66](https://github.com/JuanitoSuperStar/room-booking/pull/66) includes this validation, the room confirmation fix, startup and API documentation, and version 2.0.0 for the packages and OpenAPI document. The foundation test compares the served version with all workspace manifests and the lockfile. The historical CI evidence above applies to the initial baseline.
+
+Confirm both CI jobs on the accepted `main` commit before publishing the planned [v2.0.0 release](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.0.0). Record the exact commit, final CI runs, publication details and any follow-ups in [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45).

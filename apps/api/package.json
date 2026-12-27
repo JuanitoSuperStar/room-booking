@@ -1,6 +1,6 @@
 {
   "name": "@room-booking/api",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "dev": "npm run build && concurrently --kill-others-on-fail --names server,types,mail \"npm run dev:serve\" \"npm run watch\" \"npm run dev:mail\"",

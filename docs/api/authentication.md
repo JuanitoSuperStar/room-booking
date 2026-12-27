@@ -1,6 +1,6 @@
 # Authentication API
 
-Open [Room Booking](http://localhost:3000), choose **Sign in**, and use a development account. The default credentials are for the local Compose stack.
+Open [Room Booking](http://localhost:3000), choose **Continue with Keycloak**, and use a development account. The default credentials are for the local Compose stack.
 
 | Username | Default password |
 | --- | --- |
@@ -34,7 +34,7 @@ Submit an empty form from the application and let the browser follow the redirec
 
 ```html
 <form method="post" action="/api/auth/login">
-  <button type="submit">Sign in</button>
+  <button type="submit">Continue with Keycloak</button>
 </form>
 ```
 
@@ -114,6 +114,6 @@ The Swagger Authentication section includes the request examples, callback param
 
 The signed application cookie is HttpOnly and SameSite=Lax. It has the Secure attribute when the app origin is HTTPS. The application session expires eight hours after sign-in. The API uses PostgreSQL to store the employee identity, access generation, validated roles, Keycloak session ID, expiry, and server-side ID token needed for logout. Protected requests revalidate the live provider identity and local generation. A detected role change or disabled account invalidates existing application sessions for that employee. Provider logout invalidates the corresponding local session. Protected booking and notification changes lock the access row and verify the session inside the same transaction. A revoked generation cannot commit a stale write.
 
-The V2 migration invalidates earlier V1 sessions and unfinished login attempts once, while preserving employee UUIDs, bookings and notifications. Sign in again after upgrading. A provider outage returns 503 and retains an otherwise valid session so the user can retry. Local sign-out destroys the application session before redirecting to Keycloak.
+The V2 migration invalidates earlier V1 sessions and unfinished login attempts once, while preserving employee UUIDs, bookings and notifications. Sign in again after upgrading. A verified sign-in binds the current email address and application client for [booking email delivery](../booking-email.md#activate-delivery). A provider outage returns 503 and retains an otherwise valid session so the user can retry. Local sign-out destroys the application session before redirecting to Keycloak.
 
-See the [administrator access design](../v2/administrator-access.md) for the security model and upcoming directory operations.
+See the [administrator access design](../v2/administrator-access.md) for the security model and the [user management API](user-management.md) for directory operations.
