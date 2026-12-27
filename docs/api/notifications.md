@@ -106,6 +106,8 @@ HTTP 200 returns the saved values. A change increments the version. An unchanged
 
 Turning off an event category suppresses pending and claimed email jobs in the same transaction. Re-enabling it applies to new events. An authorized SMTP attempt may finish. An opt-out prevents retries of that event even if the employee opts in again. Uncertain delivery still requires operator review. The inbox and read timestamps remain independent of email settings.
 
+A reminder is due the selected number of minutes before the booking starts in Bolivia time. A new reservation with a due time already past receives no reminder. Enabling reminders or changing the lead recalculates future unsent reminders. A move replaces the previous reminder, and cancellation suppresses it. An address change requires a new reservation or reschedule for the new address to receive a reminder. See [booking email operations](../booking-email.md#reminder-scheduling).
+
 ## Error responses
 
 All listed errors have the JSON shape `{code, message}`.

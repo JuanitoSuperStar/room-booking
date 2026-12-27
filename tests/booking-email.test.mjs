@@ -20,6 +20,9 @@ test('mail renders immutable office intervals and a private inbox link', () => {
   assert.match(text, /Andes, 4 January 2027, 23:30–24:00/)
   assert.match(text, /Altiplano, 5 January 2027, 11:00–11:30/)
   assert.ok(text.endsWith(origin + '/notifications'))
+  const reminder = bookingMessage({ ...event, type: 'BOOKING_REMINDER' }, origin)
+  assert.equal(reminder.subject, 'Upcoming booking')
+  assert.equal(reminder.text, 'Altiplano, 5 January 2027, 11:00–11:30 (Bolivia time).\n\nOpen your notifications\n' + origin + '/notifications')
   assert.match(bookingMessage({ ...event, type: 'BOOKING_CANCELED', admin: true }, origin).text, /Canceled by administration/)
 })
 

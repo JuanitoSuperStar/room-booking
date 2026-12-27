@@ -298,9 +298,10 @@ test('an expired schedule preview cannot commit and competing edits share the ro
 
 const moveSql = 'SELECT public.reschedule_employee_booking($1,$2,$3,$4,1,$5,$6,$7,30) AS booking'
 
-async function moveFixture(t, cutoff = false) {
+async function moveFixture(t, cutoff = false, bind = false) {
   const fixture = await createBookingFixtures(t)
   const { actor, employeeId, roomId, otherRoomId } = fixture
+  if (bind) await bindMailbox(employeeId)
   const { rows: [original] } = cutoff
     ? await pool.query(`INSERT INTO bookings (room_id,employee_id,starts_at,ends_at)
         SELECT $1,$2,start,start+interval '30 minutes' FROM (SELECT clock_timestamp()+interval '2 seconds' AS start) times
@@ -455,8 +456,8 @@ test('user audit shows completed email changes without exposing addresses or tre
 
 const adminCancelSql = 'SELECT public.admin_cancel_booking($1,$2,$3,$4,1,$5) AS booking'
 
-async function adminCancelFixture(t, cutoff = false) {
-  const fixture = await moveFixture(t, cutoff)
+async function adminCancelFixture(t, cutoff = false, bind = false) {
+  const fixture = await moveFixture(t, cutoff, bind)
   const { otherActor: admin, id } = fixture
   admin.role = 'administrator'
   await pool.query("UPDATE employees SET access_role='administrator' WHERE id=$1", [admin.employeeId])
@@ -763,4 +764,210 @@ test('opt-out fences retries across dispatch and reconciliation without losing d
     assert.equal(await state(), outcome === 'accepted' ? 'accepted' : 'suppressed')
     assert.equal(await claim(), null)
   }
+})
+
+const reminderSettings = {
+  ...defaultPreferences, confirmation: false, cancellation: false, reschedule: false, reminder: true,
+}
+async function bindMailbox(employeeId, digest = 'c'.repeat(64)) {
+  await pool.query(`UPDATE employees SET recipient_digest=$2,recipient_client_id='client-a',
+    last_verified_sign_in_at=clock_timestamp() WHERE id=$1`, [employeeId, digest])
+}
+async function reminderJobs(bookingId) {
+  return (await pool.query(`SELECT j.id,j.state,j.due_at,j.attempts,j.recipient_revision,ev.version
+    FROM booking_email_jobs j JOIN booking_events ev ON ev.id=j.event_id
+    WHERE ev.booking_id=$1 AND j.channel='reminder' ORDER BY ev.version`, [bookingId])).rows
+}
+async function claimMail() {
+  return (await pool.query('SELECT public.claim_booking_email() AS job')).rows[0].job
+}
+async function authorizeReminder(job) {
+  return (await pool.query("SELECT public.authorize_booking_email($1,$2,$3,'employee') AS event",
+    [job.id, job.token, 'c'.repeat(64)])).rows[0].event
+}
+async function finishReminder(job, outcome) {
+  return pool.query('SELECT public.finish_booking_email($1,$2,$3)', [job.id, job.token, outcome])
+}
+
+test('reminders follow the current booking revision and both cancellation paths', async t => {
+  const { actor, employeeId, roomId, otherRoomId } = await createBookingFixtures(t)
+  await bindMailbox(employeeId)
+  await savePreferences(actor, reminderSettings)
+  const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '11:00', '11:30')
+  assert.equal((await reminderJobs(booking.id))[0].due_at.toISOString(), '2030-01-07T14:30:00.000Z')
+  const move = [actor, randomUUID(), 'a'.repeat(64), booking.id, otherRoomId, '2030-01-07', '13:00']
+  await pool.query(moveSql, move)
+  await pool.query(moveSql, move)
+  const jobs = await reminderJobs(booking.id)
+  assert.deepEqual(jobs.map(job => job.state), ['suppressed', 'pending'])
+  assert.equal(jobs[1].due_at.toISOString(), '2030-01-07T16:30:00.000Z')
+  await pool.query('SELECT public.cancel_employee_booking($1,$2)', [actor, booking.id])
+  assert.deepEqual((await reminderJobs(booking.id)).map(job => job.state), ['suppressed', 'suppressed'])
+
+  const admin = await adminCancelFixture(t, false, true)
+  await savePreferences(admin.actor, reminderSettings)
+  assert.equal((await reminderJobs(admin.id))[0].state, 'pending')
+  await pool.query(adminCancelSql, admin.params)
+  assert.equal((await reminderJobs(admin.id))[0].state, 'suppressed')
+})
+
+test('the first binding survives opt-out but never follows a changed or missing address', async t => {
+  const { actor, employeeId, roomId } = await createBookingFixtures(t)
+  const book = async start => (await insertBooking(pool, roomId, employeeId, start + ':00', start + ':30')).rows[0].id
+  const unbound = await book('08')
+  await bindMailbox(employeeId)
+  const original = await book('09')
+  const legacy = await book('10')
+  await pool.query('DELETE FROM booking_reminder_bindings WHERE event_id IN (SELECT id FROM booking_events WHERE booking_id=$1)', [legacy])
+  await bindMailbox(employeeId, 'b'.repeat(64))
+  const current = await book('11')
+  await savePreferences(actor, reminderSettings)
+  assert.deepEqual(await reminderJobs(unbound), [])
+  assert.deepEqual(await reminderJobs(original), [])
+  assert.equal((await reminderJobs(legacy))[0].state, 'pending')
+  const [initial] = await reminderJobs(current)
+  await savePreferences(actor, { ...reminderSettings, version: 2, reminder: false })
+  assert.equal((await reminderJobs(current))[0].state, 'suppressed')
+  await savePreferences(actor, { ...reminderSettings, version: 3, reminderMinutes: 15 })
+  const [restored] = await reminderJobs(current)
+  assert.equal(restored.id, initial.id)
+  assert.equal(restored.state, 'pending')
+  assert.equal(restored.due_at.toISOString(), '2030-01-07T14:45:00.000Z')
+  await bindMailbox(employeeId, 'a'.repeat(64))
+  await bindMailbox(employeeId, 'b'.repeat(64))
+  await savePreferences(actor, { ...reminderSettings, version: 4, reminderMinutes: 60 })
+  assert.equal((await reminderJobs(current))[0].state, 'suppressed')
+  assert.equal((await reminderJobs(legacy))[0].state, 'suppressed')
+})
+
+test('reminder due time and dispatch fence an obsolete claim after a lead change', async t => {
+  await assertIsolatedQueue()
+  const { actor, employeeId, roomId } = await createBookingFixtures(t)
+  await bindMailbox(employeeId)
+  await savePreferences(actor, { ...reminderSettings, reminderMinutes: 60 })
+  const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '11:00', '11:30')
+  const [first] = await reminderJobs(booking.id)
+  assert.equal(first.due_at.toISOString(), '2030-01-07T14:00:00.000Z')
+  await pool.query('UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE id=$1', [first.id])
+  const claim = await claimMail()
+  await savePreferences(actor, { ...reminderSettings, version: 2, reminderMinutes: 15 })
+  assert.equal(await authorizeReminder(claim), null)
+  const [rescheduled] = await reminderJobs(booking.id)
+  assert.equal(rescheduled.due_at.toISOString(), '2030-01-07T14:45:00.000Z')
+  assert.equal(await claimMail(), null)
+  await pool.query('UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE id=$1', [first.id])
+  const next = await claimMail()
+  assert.equal((await authorizeReminder(next)).type, 'BOOKING_REMINDER')
+  await finishReminder(next, 'accepted')
+  await savePreferences(actor, { ...reminderSettings, version: 3 })
+  assert.deepEqual((await reminderJobs(booking.id)).map(job => job.state), ['accepted'])
+  assert.equal(await claimMail(), null)
+})
+
+test('late reminders expire at the start before sending, retry or operator recovery', async t => {
+  await assertIsolatedQueue()
+  const { actor, employeeId, roomId } = await createBookingFixtures(t)
+  await bindMailbox(employeeId)
+  await savePreferences(actor, reminderSettings)
+  const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '11:00', '11:30')
+  const { rows: [event] } = await pool.query('SELECT id FROM booking_events WHERE booking_id=$1', [booking.id])
+  const scheduleAt = time => pool.query('SELECT public.schedule_booking_reminder($1,$2,30,$3)', [employeeId, event.id, time])
+  await scheduleAt('2030-01-07T14:30:00.001Z')
+  assert.equal((await reminderJobs(booking.id))[0].state, 'suppressed')
+  await scheduleAt('2030-01-07T14:30:00.000Z')
+  assert.equal((await reminderJobs(booking.id))[0].state, 'pending')
+  const [job] = await reminderJobs(booking.id)
+  const due = async () => {
+    await pool.query("UPDATE booking_email_jobs SET state='pending',due_at=clock_timestamp() WHERE id=$1", [job.id])
+    return claimMail()
+  }
+  const setStart = time => pool.query('UPDATE booking_events SET starts_at=$1 WHERE id=$2', [time, event.id])
+  const claim = await due()
+  await setStart('2020-01-07T15:00:00Z')
+  assert.equal(await authorizeReminder(claim), null)
+  assert.equal((await reminderJobs(booking.id))[0].state, 'expired')
+  await setStart('2030-01-07T15:00:00Z')
+  const retry = await due()
+  assert.equal((await authorizeReminder(retry)).type, 'BOOKING_REMINDER')
+  await pool.query("UPDATE booking_events SET starts_at=clock_timestamp()+interval '10 seconds' WHERE id=$1", [event.id])
+  await finishReminder(retry, 'retry')
+  assert.equal((await reminderJobs(booking.id))[0].state, 'expired')
+  await setStart('2030-01-07T15:00:00Z')
+  const lost = await due()
+  assert.equal((await authorizeReminder(lost)).type, 'BOOKING_REMINDER')
+  await pool.query("UPDATE booking_email_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", [job.id])
+  await setStart('2020-01-07T15:00:00Z')
+  assert.equal(await claimMail(), null)
+  assert.equal((await reminderJobs(booking.id))[0].state, 'uncertain')
+  await pool.query("SELECT public.reconcile_booking_email($1,'not_accepted')", [job.id])
+  assert.equal((await reminderJobs(booking.id))[0].state, 'expired')
+})
+
+test('a reminder can pass a held event email and survives lead changes without reviving terminal work', async t => {
+  await assertIsolatedQueue()
+  const { actor, roomId, employeeId } = await createBookingFixtures(t)
+  await bindMailbox(employeeId)
+  await savePreferences(actor, { ...defaultPreferences, reminder: true })
+  const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '11:00', '11:30')
+  const confirmation = await claimMail()
+  await pool.query("SELECT public.authorize_booking_email($1,$2,$3,'employee')", [confirmation.id, confirmation.token, 'c'.repeat(64)])
+  await finishReminder(confirmation, 'uncertain')
+  const [job] = await reminderJobs(booking.id)
+  await pool.query('UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE id=$1', [job.id])
+  const reminder = await claimMail()
+  assert.equal(reminder.id, job.id)
+  assert.equal((await authorizeReminder(reminder)).type, 'BOOKING_REMINDER')
+  await finishReminder(reminder, 'uncertain')
+  await savePreferences(actor, { ...defaultPreferences, version: 2, reminder: true, reminderMinutes: 60 })
+  assert.equal((await reminderJobs(booking.id))[0].state, 'uncertain')
+  await pool.query("SELECT public.reconcile_booking_email($1,'not_accepted')", [job.id])
+  assert.equal(await claimMail(), null)
+  await pool.query('UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE id=$1', [job.id])
+  const retry = await claimMail()
+  assert.equal(retry.id, job.id)
+  assert.equal((await authorizeReminder(retry)).type, 'BOOKING_REMINDER')
+  await finishReminder(retry, 'failed')
+  await savePreferences(actor, { ...defaultPreferences, version: 3, reminder: true, reminderMinutes: 15 })
+  assert.equal((await reminderJobs(booking.id))[0].state, 'failed')
+  assert.equal(await claimMail(), null)
+})
+
+test('a revised lead delays in-flight retries and operator recovery without erasing backoff', async t => {
+  await assertIsolatedQueue()
+  const { actor, roomId, employeeId } = await createBookingFixtures(t)
+  await bindMailbox(employeeId)
+  let version = 1
+  const lead = minutes => savePreferences(actor, { ...reminderSettings, version: version++, reminderMinutes: minutes })
+  await lead(60)
+  for (const [index, outcome] of ['retry-first', 'retry-after', 'uncertain-first', 'uncertain-after'].entries()) {
+    const hour = 10 + index
+    const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, hour + ':00', hour + ':30')
+    const [initial] = await reminderJobs(booking.id)
+    await pool.query('UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE id=$1', [initial.id])
+    const claim = await claimMail()
+    assert.equal((await authorizeReminder(claim)).type, 'BOOKING_REMINDER')
+    const result = outcome.startsWith('retry') ? 'retry' : 'uncertain'
+    if (outcome.endsWith('first')) await finishReminder(claim, result)
+    await lead(15)
+    if (outcome.endsWith('after')) await finishReminder(claim, result)
+    if (result === 'uncertain') {
+      assert.equal((await reminderJobs(booking.id))[0].state, 'uncertain')
+      await pool.query("SELECT public.reconcile_booking_email($1,'not_accepted')", [claim.id])
+    }
+    const [current] = await reminderJobs(booking.id)
+    assert.equal(current.state, 'pending')
+    assert.equal(current.due_at.toISOString(), `2030-01-07T${hour + 3}:45:00.000Z`)
+    assert.equal(await claimMail(), null)
+    await pool.query('UPDATE bookings SET canceled_at=clock_timestamp() WHERE id=$1', [booking.id])
+    await lead(60)
+  }
+  const { rows: [booking] } = await insertBooking(pool, roomId, employeeId, '15:00', '15:30')
+  const [job] = await reminderJobs(booking.id)
+  await pool.query('UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE id=$1', [job.id])
+  const claim = await claimMail()
+  await authorizeReminder(claim)
+  await finishReminder(claim, 'retry')
+  await pool.query("UPDATE booking_email_jobs SET retry_after='2030-01-07 14:45-04' WHERE id=$1", [job.id])
+  await lead(30)
+  assert.equal((await reminderJobs(booking.id))[0].due_at.toISOString(), '2030-01-07T18:45:00.000Z')
 })

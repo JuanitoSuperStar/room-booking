@@ -199,6 +199,11 @@ export const notificationPreferences = pgTable('notification_preferences', {
   check('notification_preferences_lead', sql`${table.reminderMinutes} IN (15,30,60)`),
 ])
 
+export const bookingReminderBindings = pgTable('booking_reminder_bindings', {
+  eventId: uuid('event_id').primaryKey().references(() => bookingEvents.id, { onDelete: 'cascade' }),
+  recipientRevision: integer('recipient_revision'),
+})
+
 export const bookingEmailJobs = pgTable('booking_email_jobs', {
   id: uuid('id').defaultRandom().primaryKey(),
   eventId: uuid('event_id').notNull().references(() => bookingEvents.id, { onDelete: 'cascade' }),
@@ -207,6 +212,7 @@ export const bookingEmailJobs = pgTable('booking_email_jobs', {
   channel: text('channel').default('email').notNull(),
   state: text('state').default('pending').notNull(),
   retrySuppressed: boolean('retry_suppressed').default(false).notNull(),
+  retryAfter: timestamp('retry_after', { withTimezone: true }),
   attempts: integer('attempts').default(0).notNull(),
   claimToken: uuid('claim_token'),
   leaseUntil: timestamp('lease_until', { withTimezone: true }),

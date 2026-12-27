@@ -770,3 +770,38 @@ test('booking mail reaches the verified owner after logout and never redirects o
   assert.ok(!canceledMessage.Text.includes(reason))
   await waitForStates(['accepted', 'accepted', 'accepted', 'accepted', 'suppressed', 'accepted', 'accepted'])
 })
+
+test('a due reminder reaches only the opted-in owner without changing the inbox', { timeout: 60_000 }, async t => {
+  const fixtures = await fixtureOwner(t)
+  const employee = await fixtures.user('reminder-owner')
+  const client = browser()
+  const id = await signIn(client, employee.username, employee.password)
+  const roomId = fixtures.prefix + '-reminder'
+  fixtures.rooms.add(roomId)
+  await fixtures.db.query("INSERT INTO rooms(id,name) VALUES ($1,'Reminder test room')", [roomId])
+  const settings = { version: 1, confirmation: false, cancellation: false, reschedule: false, reminder: true, reminderMinutes: 15 }
+  const preferenceUrl = origin + '/api/notifications/preferences'
+  const save = body => client.visit(preferenceUrl, {
+    method: 'PUT', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  assert.equal((await save(settings)).status, 200)
+  const { rows: [booking] } = await fixtures.db.query(`INSERT INTO bookings(room_id,employee_id,starts_at,ends_at,title)
+    SELECT $1,$2,start,start+interval '30 minutes','Private title'
+    FROM (SELECT clock_timestamp()+interval '15 minutes 3 seconds' AS start) times
+    RETURNING id`, [roomId, id])
+  const readInbox = async () => responseJson(await client.visit(origin + '/api/notifications'), 200)
+  const before = await readInbox()
+  assert.equal(before.unreadCount, 1)
+  const message = await waitMessage(fixtures, employee.email)
+  assert.equal(message.Subject, 'Upcoming booking')
+  assert.ok(message.Text.includes('Reminder test room'))
+  assert.ok(message.Text.includes(origin + '/notifications'))
+  assert.ok(!message.Text.includes('Private title'))
+  assert.deepEqual(await readInbox(), before)
+  const jobs = async () => (await fixtures.db.query(`SELECT j.state,j.channel FROM booking_email_jobs j
+    JOIN booking_events ev ON ev.id=j.event_id WHERE ev.booking_id=$1`, [booking.id])).rows
+  for (let attempt = 0; attempt < 20 && (await jobs())[0]?.state !== 'accepted'; attempt++) await delay(100)
+  assert.deepEqual(await jobs(), [{ state: 'accepted', channel: 'reminder' }])
+  assert.equal((await save({ ...settings, version: 2, reminderMinutes: 60 })).status, 200)
+  assert.deepEqual(await jobs(), [{ state: 'accepted', channel: 'reminder' }])
+})
