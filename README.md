@@ -12,6 +12,8 @@ Room Booking is a full-stack meeting room booking application for a small office
 | --- | --- |
 | ![Personal notifications and unread count](docs/screenshots/notifications.jpg) | <img src="docs/screenshots/mobile.jpg" alt="Notification inbox on a mobile viewport" width="280"> |
 
+See the [V2 validation record and browser screenshots](docs/v2-validation.md) for the administrator workspace, rescheduling, audit and mobile preferences.
+
 View the [V1 release](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v1.0.0) and [validation criteria](docs/v1-acceptance-criteria.md).
 
 ## Run everything in Docker
