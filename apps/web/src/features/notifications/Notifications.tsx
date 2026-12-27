@@ -1,7 +1,8 @@
-import { Bell, CalendarCheck, CalendarClock, CalendarX, RefreshCw } from 'lucide-react'
-import { useRef } from 'react'
+import { Bell, CalendarCheck, CalendarClock, CalendarX, Mail, RefreshCw } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { bookingDateLabel } from '../bookings/booking'
 import { notificationTitle, type Notification } from './notifications'
+import { EmailPreferences } from './EmailPreferences'
 import { useNotifications } from './NotificationsProvider'
 
 const eventDate = new Intl.DateTimeFormat('en-US', {
@@ -36,7 +37,8 @@ function NotificationRow({ item, busy, onRead }: {
   )
 }
 
-export function Notifications() {
+export function Notifications({ onSessionExpired }: { onSessionExpired: () => void }) {
+  const [showPreferences, setShowPreferences] = useState(false)
   const { inbox, loading, failed, marking, refresh, markRead } = useNotifications()
   const heading = useRef<HTMLHeadingElement>(null)
   const busy = loading || failed || marking
@@ -56,9 +58,14 @@ export function Notifications() {
               : 'You’re all caught up'}</p>
           )}
         </div>
-        <button className="quiet action-link notification-refresh" type="button" onClick={refresh} disabled={loading || marking}>
-          <RefreshCw aria-hidden="true" /> Refresh
-        </button>
+        <div className="notification-actions">
+          <button className="quiet action-link" type="button" onClick={() => setShowPreferences(true)}>
+            <Mail aria-hidden="true" /> Email preferences
+          </button>
+          <button className="quiet action-link notification-refresh" type="button" onClick={refresh} disabled={loading || marking}>
+            <RefreshCw aria-hidden="true" /> Refresh
+          </button>
+        </div>
       </section>
       <div className="dashboard-body">
         <section className="booking-panel" aria-labelledby="activity-heading">
@@ -80,6 +87,9 @@ export function Notifications() {
           )}
         </section>
       </div>
+      {showPreferences && (
+        <EmailPreferences onClose={() => setShowPreferences(false)} onSessionExpired={onSessionExpired} />
+      )}
     </main>
   )
 }

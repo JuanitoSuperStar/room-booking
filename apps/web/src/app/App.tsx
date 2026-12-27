@@ -42,7 +42,7 @@ function ProtectedWorkspace({ identity, status, checkingSession, onSessionExpire
         <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
         <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
-        <Route path="/notifications" element={<Notifications />} />
+        <Route path="/notifications" element={<Notifications onSessionExpired={onSessionExpired} />} />
         <Route path="/admin/bookings" element={<></>} />
         <Route path="/admin/audit" element={<></>} />
         <Route path="/admin/users" element={<></>} />

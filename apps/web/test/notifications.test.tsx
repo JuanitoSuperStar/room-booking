@@ -42,6 +42,7 @@ const foreign: Notification = {
 const room = { id: booking.roomId, name: booking.roomName }
 
 function mockApi(options: {
+  preferences?: (request?: RequestInit) => Response | Promise<Response>
   initial?: Notification[]
   list?: (snapshot: NotificationInbox) => Response | Promise<Response>
   patch?: (path: string) => Response | undefined
@@ -67,6 +68,7 @@ function mockApi(options: {
       const snapshot = { items, unreadCount: items.filter(item => item.readAt === null).length }
       return options.list?.(snapshot) ?? Response.json(snapshot)
     }
+    if (url.pathname === '/api/notifications/preferences' && options.preferences) return options.preferences(request)
     if (url.pathname.startsWith('/api/notifications/')) {
       assert.equal(request?.method, 'PATCH')
       assert.equal(request.body, undefined)
@@ -260,4 +262,132 @@ test('reschedule notifications show both captured intervals', async () => {
   await screen.findByText('Booking rescheduled')
   assert.ok(screen.getByText(/Previous · Original room/))
   assert.ok(screen.getByText(/New · Andes/))
+})
+
+const settings = {
+  version: 1, confirmation: true, cancellation: true, reschedule: true, reminder: false, reminderMinutes: 30,
+}
+
+async function openPreferences() {
+  const open = await screen.findByRole('button', { name: 'Email preferences' })
+  open.focus()
+  fireEvent.click(open)
+  const dialog = await screen.findByRole('dialog', { name: 'Email preferences' })
+  return { open, dialog, panel: within(dialog) }
+}
+
+test('email preferences load privately, preserve the inbox and recover a lost save response', async () => {
+  let current = { ...settings }
+  let writes = 0
+  const state = mockApi({ preferences: request => {
+    if (request?.method === 'PUT') {
+      writes++
+      const body = JSON.parse(String(request.body))
+      assert.deepEqual(body, { ...settings, confirmation: false, reminder: true, reminderMinutes: 15 })
+      current = { ...body, version: 2 }
+      throw new Error('Response lost')
+    }
+    return Response.json(current)
+  } })
+  show()
+  await bell(2)
+  const { open, panel } = await openPreferences()
+  const lead = await panel.findByRole('combobox', { name: 'Send before start' }) as HTMLSelectElement
+  assert.equal(lead.disabled, true)
+  fireEvent.click(panel.getByRole('switch', { name: 'Booking confirmations' }))
+  fireEvent.click(panel.getByRole('switch', { name: 'Upcoming bookings' }))
+  assert.equal(lead.disabled, false)
+  fireEvent.change(lead, { target: { value: '15' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Save preferences' }))
+  await screen.findByText('Email preferences saved.')
+  assert.equal(writes, 1)
+  assert.equal(document.activeElement, open)
+  assert.deepEqual(state.patches, [])
+  await bell(2)
+  const reopened = await openPreferences()
+  assert.equal((await reopened.panel.findByRole('combobox') as HTMLSelectElement).value, '15')
+  fireEvent.click(reopened.panel.getByRole('button', { name: 'Cancel' }))
+  assert.equal(document.activeElement, open)
+})
+
+test('a stale save requires explicit review and retains edits until the employee chooses', async () => {
+  let current = { ...settings }
+  let writes = 0
+  mockApi({ preferences: request => {
+    if (request?.method === 'PUT') {
+      writes++
+      if (writes === 1) {
+        current = { ...settings, version: 2, cancellation: false }
+        return new Response(null, { status: 409 })
+      }
+      const body = JSON.parse(String(request.body))
+      assert.deepEqual(body, { ...settings, version: 2, reschedule: false })
+      return Response.json({ ...body, version: 3 })
+    }
+    return Response.json(current)
+  } })
+  show()
+  const { panel } = await openPreferences()
+  const change = await panel.findByRole('switch', { name: 'Booking changes' }) as HTMLInputElement
+  fireEvent.click(change)
+  const save = panel.getByRole('button', { name: 'Save preferences' }) as HTMLButtonElement
+  fireEvent.click(save)
+  await panel.findByText('Review the current settings before saving again.')
+  assert.equal(save.disabled, true)
+  assert.equal(change.checked, false)
+  assert.equal(writes, 1)
+  fireEvent.click(panel.getByRole('button', { name: 'Keep my edits' }))
+  assert.equal(save.disabled, false)
+  fireEvent.click(save)
+  await screen.findByText('Email preferences saved.')
+  assert.equal(writes, 2)
+})
+
+test('preference errors allow recovery and session expiration discards the draft', async () => {
+  let status = 503
+  mockApi({ preferences: () => status === 200 ? Response.json(settings) : new Response(null, { status }) })
+  show()
+  const { panel } = await openPreferences()
+  await panel.findByText('Unable to load preferences.')
+  status = 200
+  fireEvent.click(panel.getByRole('button', { name: 'Retry' }))
+  fireEvent.click(await panel.findByRole('switch', { name: 'Upcoming bookings' }))
+  status = 503
+  fireEvent.click(panel.getByRole('button', { name: 'Save preferences' }))
+  await panel.findByText('Unable to verify your changes.')
+  assert.equal((panel.getByRole('switch', { name: 'Upcoming bookings' }) as HTMLInputElement).checked, true)
+  status = 401
+  fireEvent.click(panel.getByRole('button', { name: 'Retry' }))
+  await screen.findByText('Your session has expired. Please sign in again.')
+  assert.equal(screen.queryByRole('dialog'), null)
+})
+
+test('timed-out writes and recovery reads keep the draft and allow retry or closing', async t => {
+  const timeout = AbortSignal.timeout
+  t.mock.method(AbortSignal, 'timeout', () => timeout(30))
+  let reads = 0
+  let writes = 0
+  mockApi({ preferences: request => {
+    if (request?.method === 'PUT') writes++
+    else if (++reads === 1) return Response.json(settings)
+    return new Promise<Response>((resolve, reject) => {
+      const signal = request!.signal!
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+  } })
+  show()
+  const { panel, open } = await openPreferences()
+  const reminder = await panel.findByRole('switch', { name: 'Upcoming bookings' }) as HTMLInputElement
+  fireEvent.click(reminder)
+  fireEvent.click(panel.getByRole('button', { name: 'Save preferences' }))
+  await panel.findByText('Unable to verify your changes.')
+  assert.equal(reminder.checked, true)
+  assert.equal(writes, 1)
+  assert.equal(reads, 2)
+  fireEvent.click(panel.getByRole('button', { name: 'Retry' }))
+  await panel.findByText('Unable to verify your changes.')
+  assert.equal(reads, 3)
+  assert.equal(writes, 1)
+  fireEvent.click(panel.getByRole('button', { name: 'Cancel' }))
+  assert.equal(document.activeElement, open)
 })
