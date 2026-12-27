@@ -51,8 +51,6 @@ export function RoomDialog({ intent, room, busy, error, stale, impactRevision, o
     if (!edited.current.amenities) setFeatures(room.amenities)
   }, [room])
   useEffect(() => {
-    setConfirmed(false)
-    setExpired(false)
     if (!preview) return
     const elapsed = Date.parse(preview.value.expiresAt) - Date.now()
     if (elapsed <= 0) { setExpired(true); return }
@@ -60,14 +58,15 @@ export function RoomDialog({ intent, room, busy, error, stale, impactRevision, o
     const timer = window.setTimeout(() => { setExpired(true); setConfirmed(false) }, elapsed)
     return () => window.clearTimeout(timer)
   }, [preview])
-  useEffect(() => { setConfirmed(false) }, [impactRevision, reason, room?.version])
 
   async function previewImpact() {
     if (!room || previewController.current || busy || stale || !allowed) return
     if (!validText(reason, 5, 200)) { setValidation('Enter a reason between 5 and 200 characters.'); return }
     const controller = new AbortController()
     previewController.current = controller
-    setPreviewing(true); setValidation(''); setPreview(null); setConfirmed(false)
+    // Reset consent before exposing a new preview. A passive reset can undo
+    // the first click once the checkbox becomes interactive.
+    setPreviewing(true); setValidation(''); setPreview(null); setConfirmed(false); setExpired(false)
     try {
       const value = await previewDeactivation(room.id, room.version, reason.trim(), controller.signal)
       if (!controller.signal.aborted) setPreview({ value, reason: reason.trim(), revision: impactRevision })
@@ -120,7 +119,7 @@ export function RoomDialog({ intent, room, busy, error, stale, impactRevision, o
           <AmenityFields values={features} onChange={value => { edited.current.amenities = true; setFeatures(value) }} disabled={locked} />
         </> : <>
           <p>{deactivating ? 'This room will stop accepting new reservations. Existing reservations stay in place and remain occupied.' : 'This room will become available for new reservations according to its opening hours and occupancy.'}</p>
-          <label>Reason<textarea required minLength={5} maxLength={200} value={reason} onChange={event => setReason(event.target.value)} disabled={locked} placeholder="Explain this change (avoid sensitive information)" /></label>
+          <label>Reason<textarea required minLength={5} maxLength={200} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false) }} disabled={locked} placeholder="Explain this change (avoid sensitive information)" /></label>
           {deactivating && <>
             <button className="quiet" type="button" disabled={locked || stale || !allowed} onClick={previewImpact}>{previewing ? 'Checking impact…' : currentImpact ? 'Refresh impact preview' : 'Preview impact'}</button>
             {currentImpact && <div className="admin-impact"><p className="admin-notice"><strong>{currentImpact.affectedCount} affected {currentImpact.affectedCount === 1 ? 'reservation' : 'reservations'}.</strong> Existing reservations are retained. Nothing is canceled automatically.</p>

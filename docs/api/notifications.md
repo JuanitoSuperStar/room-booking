@@ -6,7 +6,7 @@ The in-app inbox contains successful booking confirmation, reschedule and cancel
 
 Each notification is persisted in PostgreSQL in the same transaction that inserts, reschedules or cancels a booking. Each immutable event can generate one notification. A booking can have several reschedule events. Failed booking transactions and repeated cancellations do not generate additional events. A canceled or past booking's notifications remain in the inbox.
 
-History begins when the notification migration is applied. Existing bookings are preserved without retroactive confirmation events. A subsequent cancellation of an older booking generates a cancellation notification. V1 has no automatic expiry. Hard deletion of a booking cascades to its notifications. An employee's existing booking references continue to restrict employee deletion.
+History begins when the notification migration is applied. Existing bookings are preserved without retroactive confirmation events. A subsequent cancellation of an older booking generates a cancellation notification. Inbox entries have no automatic expiry. Hard deletion of a booking cascades to its notifications. An employee's existing booking references continue to restrict employee deletion.
 
 The notification record stores the booking reference, event type, creation timestamp and optional first-read timestamp. The API derives ownership from the booking and reads the room name and interval from the immutable event linked to the notification. Room edits preserve earlier inbox entries and first-read times. Booking titles and employee IDs stay private. The application runtime can execute owner-scoped listing and read functions, while direct notification table access is denied.
 
@@ -106,7 +106,7 @@ HTTP 200 returns the saved values. A change increments the version. An unchanged
 
 Turning off an event category suppresses pending and claimed email jobs in the same transaction. Re-enabling it applies to new events. An authorized SMTP attempt may finish. An opt-out prevents retries of that event even if the employee opts in again. Uncertain delivery still requires operator review. The inbox and read timestamps remain independent of email settings.
 
-A reminder is due the selected number of minutes before the booking starts in Bolivia time. A new reservation with a due time already past receives no reminder. Enabling reminders or changing the lead recalculates future unsent reminders. A move replaces the previous reminder, and cancellation suppresses it. An address change requires a new reservation or reschedule for the new address to receive a reminder. See [booking email operations](../booking-email.md#reminder-scheduling).
+A reminder is due the selected number of minutes before the booking starts in Bolivia time. A new reservation with a due time already past receives no reminder. Enabling reminders or changing the lead recalculates future unsent reminders. A move replaces the previous reminder, and cancellation suppresses it. The worker stops retrying when the booking starts. An address change requires a new reservation or reschedule for the new address to receive a reminder. See [booking email operations](../booking-email.md#reminder-scheduling).
 
 ## Error responses
 

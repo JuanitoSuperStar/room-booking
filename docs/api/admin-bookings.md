@@ -38,7 +38,7 @@ const response = await fetch('/api/admin/bookings/1f67f1fc-77ea-414f-abad-31c082
 })
 ```
 
-HTTP 200 returns the updated item with an incremented version, cancellation timestamp and empty actions. The transaction records the audit and one owner notification. The reason is restricted to audit. Retry an uncertain response with the original key and identical body to recover the receipt.
+HTTP 200 returns the updated item with an incremented version, cancellation timestamp and empty actions. The transaction records the audit and one owner notification. The transaction suppresses any pending reminder and queues eligible cancellation email for the owner according to [email preferences](notifications.md#email-preferences). The reason stays in the audit record. Retry an uncertain response with the original key and identical body to recover the receipt.
 
 ## Audit
 

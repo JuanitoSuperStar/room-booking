@@ -1,6 +1,6 @@
 # Create a Booking
 
-**Status:** Accepted for V1
+**Status:** V2 booking contract
 
 `POST /api/bookings` creates a booking for the signed-in employee. The API determines the owner from the authenticated request. The client supplies the room, date, start time, duration, and optional title.
 
@@ -30,7 +30,7 @@ Use a future opening when trying the example. The selected start time must be in
 
 ## Successful response
 
-`201 Created` returns the confirmed booking. The API assigns the booking ID and calculates the end time. When the title is omitted, the response returns `null` for `title`.
+`201 Created` returns the confirmed booking. The API assigns the booking ID and calculates the end time. When the title is omitted, the response returns `null` for `title`. The transaction records one confirmation in the owner’s inbox and queues eligible email according to [email preferences](notifications.md#email-preferences). The worker delivers email after commit.
 
 ```json
 {
@@ -56,7 +56,6 @@ Errors listed below return a machine-readable `code` and a human-readable `messa
 | `404 Not Found` | `ROOM_NOT_FOUND` | The room identifier does not match a configured room. |
 | `409 Conflict` | `ROOM_INACTIVE` | The room was deactivated and cannot accept new reservations. |
 | `409 Conflict` | `ROOM_CLOSED` | The interval crosses a gap or closure or falls outside the opening hours. |
-| `409 Conflict` | `ROOM_INACTIVE` | The room is inactive. |
 | `409 Conflict` | `BOOKING_CONFLICT` | A confirmed booking overlaps the requested time in the same room. |
 | 503 Service Unavailable | `IDENTITY_UNAVAILABLE` | The identity provider cannot verify the current session. Retry when available. |
 

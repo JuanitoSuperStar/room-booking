@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer, request as httpRequest } from 'node:http'
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { createApp } from '../apps/api/dist/app.js'
@@ -25,6 +26,14 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     await app.listen(0, '127.0.0.1')
     const base = await app.getUrl()
     const contract = await verifyWebSurface(base)
+    const readManifest = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
+    const lock = readManifest('../package-lock.json')
+    assert.equal(lock.version, contract.info.version)
+    for (const workspace of ['', 'apps/api', 'apps/web']) {
+      const manifest = readManifest(workspace ? `../${workspace}/package.json` : '../package.json')
+      assert.equal(manifest.version, contract.info.version)
+      assert.equal(lock.packages[workspace].version, contract.info.version)
+    }
     assert.equal((await fetch(base + '/api/unknown-route')).status, 404)
     assert.equal((await fetch(base + '/unknown-page')).status, 404)
 
@@ -403,7 +412,7 @@ test('the shared web smoke rejects missing HTML, unavailable JavaScript and unav
     }
 
     if (req.url === '/api/health') return send(200, 'application/json', '{"status":"ok"}')
-    if (req.url === '/api/openapi.json') return send(200, 'application/json', '{"info":{"title":"Room Booking API"},"paths":{"/api/health":{"get":{"responses":{"200":{}}}}}}')
+    if (req.url === '/api/openapi.json') return send(200, 'application/json', '{"info":{"title":"Room Booking API","version":"2.0.0"},"paths":{"/api/health":{"get":{"responses":{"200":{}}}}}}')
     if (req.url === '/api/docs') {
       if (failure === 'swagger') return send(404, 'text/plain', 'Not found')
       return send(200, 'text/html', '<title>Swagger UI</title>')

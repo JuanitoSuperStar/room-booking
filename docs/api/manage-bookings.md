@@ -45,7 +45,7 @@ const response = await fetch('/api/bookings/1f67f1fc-77ea-414f-abad-31c0820cfddb
 console.log(response.status)
 ```
 
-HTTP 204 has an empty response body. The server records the cancellation time and releases the room's interval. The booking disappears from the upcoming list. Repeating a cancellation for an owned, already canceled booking returns 204, making retries safe.
+HTTP 204 has an empty response body. The server records the cancellation time and releases the room's interval. The booking disappears from the upcoming list. The transaction adds one inbox event, suppresses any pending reminder and queues eligible cancellation email according to [email preferences](notifications.md#email-preferences). Repeating a cancellation for an owned, already canceled booking returns 204, making retries safe.
 
 An active booking can be canceled until its start time. PostgreSQL checks the database clock after locking the owned booking row and records the cancellation in the same transaction. At the start time or afterward, the booking is unchanged and the API returns 409.
 
