@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation, useMatch } from 'react-router-dom
 import { AdminUsers } from '../features/admin/AdminUsers'
 import { AdminOperations } from '../features/admin/AdminOperations'
 import { AdminRooms } from '../features/rooms-admin/AdminRooms'
-import { RoomAvailability } from '../features/availability/RoomAvailability'
+import { RoomAvailability, type AvailabilityMemory } from '../features/availability/RoomAvailability'
 import { Dashboard } from '../features/dashboard/Dashboard'
 import { MyBookings } from '../features/bookings/MyBookings'
 import { Notifications } from '../features/notifications/Notifications'
@@ -24,24 +24,27 @@ function HomeRedirect() {
   return <Navigate to={destination} replace />
 }
 
-function ProtectedWorkspace({ identity, status, checkingSession, onSessionExpired, onPermissionDenied }: {
+function ProtectedWorkspace({ identity, status, checkingSession, appearance, onAppearance, onSessionExpired, onPermissionDenied }: {
   identity: WorkspaceIdentity
   status: ApiStatus
   checkingSession: boolean
+  appearance: string
+  onAppearance: (value: string) => void
   onSessionExpired: () => void
   onPermissionDenied: () => void
 }) {
   const { refresh } = useNotifications()
+  const availability = useRef<AvailabilityMemory | null>(null)
   const adminVisible = !!useMatch('/admin/users')
   const scheduleVisible = !!useMatch('/admin/rooms/:roomId/schedule')
   const roomsVisible = !!useMatch('/admin/rooms') || scheduleVisible
   return (
-    <WorkspaceShell identity={identity} status={status}>
+    <WorkspaceShell identity={identity} status={status} appearance={appearance} onAppearance={onAppearance}>
       <Routes>
         <Route path="/" element={<HomeRedirect />} />
         <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
         <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
-        <Route path="/availability" element={<RoomAvailability onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
+        <Route path="/availability" element={<RoomAvailability memory={availability} onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/notifications" element={<Notifications onSessionExpired={onSessionExpired} />} />
         <Route path="/admin/bookings" element={<></>} />
         <Route path="/admin/audit" element={<></>} />
@@ -60,7 +63,34 @@ function ProtectedWorkspace({ identity, status, checkingSession, onSessionExpire
   )
 }
 
+function readAppearance() {
+  try {
+    const value = window.localStorage.getItem('room-booking.appearance')
+    if (value === 'light' || value === 'dark') return value
+  } catch {
+    // Browsers may block storage.
+  }
+  return 'system'
+}
+
 export function App() {
+  const [appearance, setAppearance] = useState(readAppearance)
+  useEffect(() => {
+    const root = document.documentElement
+    const previous = root.style.colorScheme
+    root.style.colorScheme = appearance === 'system' ? 'light dark' : appearance
+    return () => { root.style.colorScheme = previous }
+  }, [appearance])
+
+  function changeAppearance(value: string) {
+    setAppearance(value)
+    try {
+      window.localStorage.setItem('room-booking.appearance', value)
+    } catch {
+      // The current session can still use the selected scheme.
+    }
+  }
+
   const location = useLocation()
   const [status, setStatus] = useState<ApiStatus>('pending')
   const [session, setSession] = useState<Session>({ status: 'loading' })
@@ -178,7 +208,7 @@ export function App() {
             <ScheduleRefreshContext.Provider value={scheduleRevision}>
               <ToastProvider key={workspaceIdentityKey(session.identity)}>
                 <NotificationsProvider onSessionExpired={onSessionExpired}>
-                  <ProtectedWorkspace identity={session.identity} status={status} checkingSession={checkingSession}
+                  <ProtectedWorkspace appearance={appearance} onAppearance={changeAppearance} identity={session.identity} status={status} checkingSession={checkingSession}
                     onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />
                 </NotificationsProvider>
               </ToastProvider>
@@ -189,11 +219,10 @@ export function App() {
         <>
           <header className="topbar"><Brand /></header>
           <main className="login">
-            <section className="hero">
-              <div className="hero-content"><h1>Room <em>Booking</em></h1></div>
-            </section>
+            <div className="welcome-photo" role="img" aria-label="A meeting room overlooking the mountains of La Paz" />
             <div className="login-panel">
-              <h2>Sign in to Room Booking</h2>
+              <h1>Room <em>Booking</em></h1>
+              <p>Find a room, book a time and manage your reservations.</p>
               {session.status === 'loading' && <p role="status">Checking your session…</p>}
               {session.status === 'unavailable' && (
                 <>

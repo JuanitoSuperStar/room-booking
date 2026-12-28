@@ -1,6 +1,6 @@
-import { ClipboardList, Bell, CalendarCheck, CalendarDays, Clock3, DoorOpen, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
-import { Link, NavLink, useLocation, useMatch } from 'react-router-dom'
+import { ClipboardList, Bell, CalendarCheck, CalendarDays, Clock3, ChevronDown, DoorOpen, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { NavLink, useLocation } from 'react-router-dom'
 import { Dialog } from '../shared/ui/Dialog'
 import { useNotifications } from '../features/notifications/NotificationsProvider'
 import { clearReturnPath } from './returnPath'
@@ -42,23 +42,30 @@ export function WorkspaceFooter({ status }: { status: ApiStatus }) {
   )
 }
 
-export function WorkspaceShell({ identity, status, children }: {
+export function WorkspaceShell({ identity, status, children, appearance, onAppearance }: {
   identity: WorkspaceIdentity
   status: ApiStatus
   children: ReactNode
+  appearance: string
+  onAppearance: (value: string) => void
 }) {
   const location = useLocation()
+  const content = useRef<HTMLDivElement>(null)
+  const previousPath = useRef(location.pathname)
+  useEffect(() => {
+    if (previousPath.current === location.pathname) return
+    previousPath.current = location.pathname
+    const heading = content.current?.querySelector<HTMLElement>('main:not([hidden]) h1, main:not([hidden]) h2')
+    if (!heading || document.querySelector('dialog[open]')) return
+    heading.tabIndex = -1
+    heading.focus({ preventScroll: true })
+    window.scrollTo({ top: 0 })
+  }, [location.pathname])
+  const initials = identity.displayName.trim().split(/\s+/).slice(0, 2)
+    .map(word => Array.from(word)[0]).join('').toUpperCase()
   const administrator = isAdministrator(identity)
-  const usersRoute = !!useMatch('/admin/users')
-  const scheduleRoute = !!useMatch('/admin/rooms/:roomId/schedule')
-  const roomsRoute = !!useMatch('/admin/rooms') || scheduleRoute
-  const bookingsRoute = !!useMatch('/admin/bookings')
-  const auditRoute = !!useMatch('/admin/audit')
-  const adminRoute = usersRoute || roomsRoute || bookingsRoute || auditRoute
+  const adminRoute = location.pathname.toLowerCase().startsWith('/admin/')
   const roleLabel = administrator ? 'Administrator' : 'Employee'
-  const destination = adminRoute
-    ? administrator ? bookingsRoute ? 'Bookings' : auditRoute ? 'Audit' : scheduleRoute ? 'Room schedules' : roomsRoute ? 'Rooms' : 'Users & roles' : 'Access denied'
-    : destinations.find(item => item.path === location.pathname)?.label ?? 'Dashboard'
   const [accountOpen, setAccountOpen] = useState(false)
   const { inbox, loading, failed } = useNotifications()
   const unread = !loading && !failed ? inbox?.unreadCount : undefined
@@ -67,38 +74,23 @@ export function WorkspaceShell({ identity, status, children }: {
 
   return (
     <div className="workspace-shell">
-      <aside className="workspace-sidebar">
+      <header className="workspace-header">
         <Brand />
         <nav className="workspace-nav" aria-label="Main navigation">
           {destinations.map(({ path, label, Icon }) => (
-            <NavLink key={path} to={path} end>
+            <NavLink key={path} to={path} end aria-label={path === '/notifications' ? bellLabel : undefined}>
               <Icon aria-hidden="true" /> <span>{label}</span>
-              {path === '/notifications' && !!unread && <span className="notification-count" aria-hidden="true">{unread}</span>}
+              {path === '/notifications' && !!unread && <span className="notification-dot" aria-hidden="true" />}
             </NavLink>
           ))}
-          {administrator && (
-            <>
-              <p className="workspace-nav-heading">Administration</p>
-              <NavLink to="/admin/users" end><UsersRound aria-hidden="true" /> <span>Users &amp; roles</span></NavLink>
-              <NavLink to="/admin/rooms"><DoorOpen aria-hidden="true" /> <span>Rooms</span></NavLink>
-              <NavLink to="/admin/bookings" end><CalendarCheck aria-hidden="true" /> <span>Bookings</span></NavLink>
-              <NavLink to="/admin/audit" end><ClipboardList aria-hidden="true" /> <span>Audit</span></NavLink>
-            </>
-          )}
         </nav>
-        <button className="account-trigger" type="button" aria-label={roleLabel + ' account'} aria-haspopup="dialog" aria-expanded={accountOpen} onClick={() => setAccountOpen(true)}>
-          <span className="account-avatar"><UserRound aria-hidden="true" /></span>
+        <button className="account-trigger" data-active={administrator && adminRoute} type="button" aria-label={roleLabel + ' account'} aria-haspopup="dialog" aria-expanded={accountOpen} onClick={() => setAccountOpen(true)}>
+          <span className="account-avatar" aria-hidden="true">{initials}</span>
+          <ChevronDown aria-hidden="true" size={18} />
           <span className="account-text"><strong>{identity.displayName}</strong><small>{roleLabel}</small></span>
         </button>
-      </aside>
-      <div className="workspace-content">
-        <header className="workspace-top">
-          <span>{adminRoute && administrator ? 'Administration' : 'Workspace'} <span aria-hidden="true">/</span> {destination}</span>
-          <Link className="notification-bell quiet" to="/notifications" aria-label={bellLabel} aria-current={location.pathname === '/notifications' ? 'page' : undefined}>
-            <Bell aria-hidden="true" />
-            {!!unread && <span className="notification-count" aria-hidden="true">{unread}</span>}
-          </Link>
-        </header>
+      </header>
+      <div className="workspace-content" ref={content}>
         {children}
         <WorkspaceFooter status={status} />
       </div>
@@ -108,6 +100,22 @@ export function WorkspaceShell({ identity, status, children }: {
             <span className="account-avatar"><UserRound aria-hidden="true" /></span>
             <div><strong>{identity.displayName}</strong><p className="muted">{roleLabel} · Signed in with Keycloak</p></div>
           </div>
+          <label className="appearance">Appearance
+            <select value={appearance} onChange={event => onAppearance(event.target.value)}>
+              <option value="system">System</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+          {administrator && (
+            <nav className="admin-links" aria-label="Administration">
+              <strong>Administration</strong>
+              <NavLink to="/admin/users" onClick={() => setAccountOpen(false)} end><UsersRound aria-hidden="true" /> <span>Users &amp; roles</span></NavLink>
+              <NavLink to="/admin/rooms" onClick={() => setAccountOpen(false)}><DoorOpen aria-hidden="true" /> <span>Rooms</span></NavLink>
+              <NavLink to="/admin/bookings" onClick={() => setAccountOpen(false)} end><CalendarCheck aria-hidden="true" /> <span>Bookings</span></NavLink>
+              <NavLink to="/admin/audit" onClick={() => setAccountOpen(false)} end><ClipboardList aria-hidden="true" /> <span>Audit</span></NavLink>
+            </nav>
+          )}
           <div className="employee-id">
             <span>Employee ID</span>
             <code>{identity.employeeId}</code>

@@ -63,7 +63,9 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
           <h1 id="my-bookings-title">My <em>bookings</em></h1>
           {!loading && !failed && <p>{bookings.length} upcoming {bookings.length === 1 ? 'reservation' : 'reservations'}</p>}
         </div>
-        <Link className="primary action-link" to="/availability"><CalendarDays aria-hidden="true" /> New booking</Link>
+        {(history || loading || failed || bookings.length > 0) && (
+          <Link className="primary action-link" to="/availability"><CalendarDays aria-hidden="true" /> New booking</Link>
+        )}
       </section>
       <div className="dashboard-body">
         {canceled && (

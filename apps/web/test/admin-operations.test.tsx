@@ -125,3 +125,37 @@ test('audit filters include redacted outcomes and room changes use readable labe
   fireEvent.click(screen.getByText('Apply filters'))
   await waitFor(() => assert.ok(path.includes('outcome=redacted')))
 })
+
+test('Enter searches employees and editing clears selection and ignores stale matches', async () => {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let requests = 0
+  const id = 'a1b2c3d4-9876-4321-8765-123456789abc'
+  globalThis.fetch = async input => {
+    const url = String(input)
+    if (url.includes('/users?')) {
+      if (url.includes('Second')) await pending
+      return page([{ userId: id, username: 'first', firstName: 'First', lastName: 'Employee', email: null,
+        emailVerified: false, role: 'employee', enabled: true, setupPending: false }])
+    }
+    if (url.includes('/bookings?')) requests++
+    return page([])
+  }
+  render(view('/admin/bookings'))
+  const search = await screen.findByLabelText('Find employee')
+  const employee = screen.getByLabelText('Employee ID') as HTMLInputElement
+  fireEvent.change(search, { target: { value: 'First' } })
+  assert.equal(fireEvent.keyDown(search, { key: 'Enter' }), false)
+  const matches = await screen.findByLabelText('Matching employees')
+  fireEvent.change(matches, { target: { value: id } })
+  assert.equal(employee.value, id)
+  fireEvent.change(search, { target: { value: 'Second' } })
+  assert.equal(employee.value, '')
+  assert.equal(screen.queryByLabelText('Matching employees'), null)
+  fireEvent.keyDown(search, { key: 'Enter' })
+  fireEvent.change(search, { target: { value: 'Third' } })
+  release()
+  await pending
+  assert.equal(screen.queryByLabelText('Matching employees'), null)
+  assert.equal(requests, 1)
+})

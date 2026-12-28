@@ -107,3 +107,61 @@
 .workspace .bars {
   gap: 1px;
 }
+
+.workspace .availability-count { margin-top: 12px; color: var(--muted); }
+.workspace .room-tools { display: flex; gap: 8px; margin-bottom: 10px; }
+.workspace .room-tools select { display: none; min-width: 0; flex: 1; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 9px; padding: 8px; }
+.workspace .room-catalog-fields { grid-template-columns: minmax(0, 1fr); }
+.workspace .room-picker .room-grid, .workspace .agenda .periods { grid-template-columns: minmax(0, 1fr); }
+.workspace .agenda .periods section:nth-child(2) .slots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.workspace .agenda .slot-button { text-align: center; padding: 10px 1px; }
+.workspace .agenda .slots time { font-size: 16px; }
+.workspace .agenda .slots span { font-size: 12px; }
+.workspace .agenda .slots { gap: 7px; }
+.workspace .agenda .slots li { border-radius: 9px; }
+.workspace .agenda h3 { font-size: 15px; }
+.workspace .agenda .overview { margin: 10px 0; }
+.workspace .dashboard-next { order: -1; }
+@container (min-width: 761px) {
+  .workspace .availability-body {
+    display: grid;
+    grid-template-columns: minmax(260px, 30%) minmax(0, 1fr);
+    align-items: start;
+    gap: 20px;
+  }
+  .workspace .room-picker { grid-column: 1; grid-row: 1 / span 2; }
+  .workspace .booking-confirmation, .workspace .agenda { grid-column: 2; }
+  .workspace .booking-confirmation { margin: 0; }
+}
+@container (max-width: 760px) {
+  .workspace .room-tools select { display: block; }
+  .workspace .room-picker legend { position: absolute; clip-path: inset(50%); }
+  .workspace .room-picker .room-grid[data-expanded=false] { display: none; }
+  .workspace .room-picker .room-grid { margin-bottom: 12px; }
+  .workspace .room-picker { margin-bottom: 0; }
+  .workspace .agenda-room h2, .workspace .date-controls label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .workspace .agenda-room { width: 100%; }
+  .workspace .agenda-room .opening-hours { margin-top: 0; }
+  .workspace .agenda .slot-button { padding-block: 8px; }
+  .workspace .availability-count { margin-top: 8px; }
+  .workspace .hero:has(#availability-title) { margin-top: 12px; }
+  .workspace .agenda { padding-block: 10px; }
+  .workspace .room-tools { margin-bottom: 8px; }
+  .workspace .agenda-head { gap: 6px; }
+  .workspace .agenda-head .date-controls { width: 100%; }
+  .workspace .date-inputs input { flex: 1; }
+  .workspace .agenda .overview { display: none; }
+  .workspace .agenda .periods { margin-top: 8px; }
+  .workspace .availability-body { padding-top: 14px; }
+  .workspace .hero:has(#availability-title) { gap: 4px; }
+  .workspace .hero:has(#availability-title) p { display: none; }
+}
+@container (max-width: 365px) {
+  .workspace .agenda .periods section .slots, .workspace .agenda .periods section:nth-child(2) .slots { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
