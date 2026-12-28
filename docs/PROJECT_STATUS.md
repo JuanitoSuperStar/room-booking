@@ -55,6 +55,14 @@ The following tickets are complete. The linked contracts describe the current AP
 
 [PR #66](https://github.com/JuanitoSuperStar/room-booking/pull/66) prepared [Room Booking v2.0.0](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.0.0) and fixed the room deactivation confirmation. The tag points to `a1e042e` on `main`. [Both CI jobs](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52170642637) passed on that commit, including the upgrade from V1. See the [V2 validation record](v2-validation.md) for browser screenshots and [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45) for the release evidence. For deployment, follow the [mail operations guide](booking-email.md) to configure and verify the production SMTP relay.
 
+### Workspace after v2.0.0
+
+[PR #69](https://github.com/JuanitoSuperStar/room-booking/pull/69) closed [#68](https://github.com/JuanitoSuperStar/room-booking/issues/68) on `main` at `532684d`. The welcome screen leads to Keycloak. Desktop navigation is centered in the header and mobile navigation stays at the bottom. Open the account dialog to choose System, Light or Dark and, for administrators, to access office management.
+
+Availability restores the last room, date and filters within the signed-in workspace. On mobile, expand Filters to see room details. If the selected room disappears, choose another room explicitly. In administrative bookings, Enter searches employees and editing the query clears the previous selection.
+
+The [PR checks](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52225946460) passed. Chrome verification covered both roles, booking and notifications, theme persistence and layouts from 320 to 1440 pixels. Both `foundation` and `keycloak-existing-volume` passed on [main at 532684d](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52287745687), including authentication and directory checks after the V1 upgrade.
+
 ## Record progress before switching contexts
 
 - Push the relevant commits to the working branch so the other computer can retrieve them.
