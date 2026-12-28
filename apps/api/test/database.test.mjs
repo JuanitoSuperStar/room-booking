@@ -53,13 +53,15 @@ async function createBookingFixtures(t) {
   const roomId = `test-${randomUUID()}`
   const otherRoomId = `test-${randomUUID()}`
 
+  const fixtureRooms = [roomId, otherRoomId]
+
   t.after(async () => {
     await pool.query('DELETE FROM domain_audit WHERE actor_id=$1', [employeeId])
     await pool.query('DELETE FROM domain_commands WHERE actor_id=$1', [employeeId])
-    await pool.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
-    await pool.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
-    await pool.query('DELETE FROM room_policy_history WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
-    await pool.query('DELETE FROM room_policy_coverage WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
+    await pool.query('DELETE FROM bookings WHERE room_id = ANY($1::text[])', [fixtureRooms])
+    await pool.query('DELETE FROM rooms WHERE id = ANY($1::text[])', [fixtureRooms])
+    await pool.query('DELETE FROM room_policy_history WHERE room_id = ANY($1::text[])', [fixtureRooms])
+    await pool.query('DELETE FROM room_policy_coverage WHERE room_id = ANY($1::text[])', [fixtureRooms])
     await pool.query("DELETE FROM app_sessions WHERE sess->>'employeeId' IN ($1, $2)", [employeeId, otherEmployeeId])
     await pool.query('DELETE FROM employees WHERE id IN ($1, $2)', [employeeId, otherEmployeeId])
   })
@@ -81,7 +83,7 @@ async function createBookingFixtures(t) {
       [actor.sessionId, { ...actor, verified: true, roles: ['employee'] }])
     return actor
   }
-  return { employeeId, otherEmployeeId, roomId, otherRoomId, actor: await session(employeeId), otherActor: await session(otherEmployeeId) }
+  return { employeeId, otherEmployeeId, roomId, otherRoomId, fixtureRooms, actor: await session(employeeId), otherActor: await session(otherEmployeeId) }
 }
 
 function insertBooking(client, roomId, employeeId, start, end) {
@@ -1048,4 +1050,205 @@ test('a revised lead delays in-flight retries and operator recovery without eras
   await pool.query("UPDATE booking_email_jobs SET retry_after='2030-01-07 14:45-04' WHERE id=$1", [job.id])
   await lead(30)
   assert.equal((await reminderJobs(booking.id))[0].due_at.toISOString(), '2030-01-07T18:45:00.000Z')
+})
+
+async function capture(client, rooms, from = '2030-01-07', to = from) {
+  const { rows: [{ report }] } = await client.query(
+    'SELECT public.capture_report_input($1,$2,$3) AS report', [rooms, from, to])
+  return report
+}
+
+async function observePending(rooms, write, finish = 'COMMIT', interval = []) {
+  const writer = await pool.connect()
+  const reader = await pool.connect()
+  let pending
+  try {
+    await writer.query('BEGIN')
+    await write(writer)
+    const { rows: [{ pid }] } = await reader.query('SELECT pg_backend_pid() AS pid')
+    pending = capture(reader, rooms, ...interval)
+    await waitForBlockingTransaction(writer, pid)
+    await writer.query(finish)
+    return await pending
+  } finally {
+    await writer.query('ROLLBACK')
+    await pending?.catch(() => {})
+    reader.release()
+    writer.release()
+  }
+}
+
+test('report capture waits for policy decisions and observes only committed revisions', async t => {
+  const { roomId, otherRoomId } = await createBookingFixtures(t)
+  const rename = client => client.query(
+    "UPDATE rooms SET version=version+1,name='Changed' WHERE id=$1", [roomId])
+  const { rows: [{ from, to }] } = await pool.query(`SELECT
+    ((clock_timestamp() AT TIME ZONE 'America/La_Paz')::date - 1)::text AS "from",
+    ((clock_timestamp() AT TIME ZONE 'America/La_Paz')::date + 1)::text AS "to"`)
+  const rolledBack = await observePending([roomId], rename, 'ROLLBACK', [from, to])
+  assert.deepEqual(rolledBack.policies.map(p => p.version), [1])
+  const committed = await observePending([roomId], rename, 'COMMIT', [from, to])
+  assert.deepEqual(committed.policies.map(p => p.version), [1, 2])
+  assert.ok(committed.policies[1].effective_at <= committed.observedAt)
+  const repeated = await capture(pool, [roomId], from, to)
+  assert.deepEqual(repeated.policies, committed.policies)
+  const later = await capture(pool, [roomId], to)
+  assert.deepEqual(later.policies, [committed.policies[1]])
+  const { rows: [{ precise }] } = await pool.query(`SELECT effective_at=$2::timestamptz AS precise
+    FROM room_policy_history WHERE room_id=$1 AND version=2`, [roomId, committed.policies[1].effective_at])
+  assert.equal(precise, true)
+
+  const reader = await pool.connect()
+  try {
+    await reader.query('BEGIN')
+    await capture(reader, [roomId])
+    await capture(pool, [roomId])
+    await pool.query("UPDATE rooms SET version=version+1,name='Independent' WHERE id=$1", [otherRoomId])
+    const writer = await pool.connect()
+    try {
+      await writer.query('BEGIN')
+      await writer.query("SET LOCAL lock_timeout='100ms'")
+      await assert.rejects(rename(writer), { code: '55P03' })
+    } finally {
+      await writer.query('ROLLBACK')
+      writer.release()
+    }
+  } finally {
+    await reader.query('ROLLBACK')
+    reader.release()
+  }
+  await rename(pool)
+})
+
+test('catalog capture waits for creation but selected rooms remain independent', async t => {
+  const { roomId } = await createBookingFixtures(t)
+  const id = 'test-' + randomUUID()
+  t.after(async () => {
+    await pool.query('DELETE FROM room_policy_history WHERE room_id=$1', [id])
+    await pool.query('DELETE FROM room_policy_coverage WHERE room_id=$1', [id])
+    await pool.query('DELETE FROM rooms WHERE id=$1', [id])
+  })
+  const create = async client => {
+    await client.query("INSERT INTO rooms(id,name) VALUES ($1,'Pending')", [id])
+    assert.deepEqual((await capture(pool, [roomId])).rooms, [roomId])
+  }
+  assert.ok(!(await observePending(null, create, 'ROLLBACK')).rooms.includes(id))
+  assert.ok((await observePending(null, create)).rooms.includes(id))
+})
+
+test('report capture waits on both rooms of a move and on cancellation', async t => {
+  const { roomId, otherRoomId, params, actor, id } = await moveFixture(t)
+  const move = client => client.query(moveSql, params)
+  const before = await observePending([otherRoomId], move, 'ROLLBACK')
+  assert.deepEqual(before.bookings, [])
+  const source = await observePending([roomId], move, 'ROLLBACK')
+  assert.equal(source.bookings.length, 1)
+  assert.equal(source.bookings[0].room_id, roomId)
+  const moved = await observePending([roomId, otherRoomId], move)
+  assert.equal(moved.bookings.length, 1)
+  assert.equal(moved.bookings[0].room_id, otherRoomId)
+  assert.deepEqual(Object.keys(moved.bookings[0]).sort(), ['canceled','ends_at','room_id','starts_at'])
+  const cancel = client => client.query('SELECT public.cancel_employee_booking($1,$2)', [actor, id])
+  assert.equal((await observePending([otherRoomId], cancel, 'ROLLBACK')).bookings[0].canceled, false)
+  assert.equal((await observePending([otherRoomId], cancel)).bookings[0].canceled, true)
+})
+
+test('report capture rejects unsafe scope and remains private', async t => {
+  const { roomId } = await createBookingFixtures(t)
+  for (const ids of [[], [roomId,roomId], ['missing-' + randomUUID()]]) {
+    await assert.rejects(capture(pool, ids), /INVALID_REQUEST/)
+  }
+  await assert.rejects(capture(pool, [roomId], '2030-01-01','2031-01-02'), /INVALID_REQUEST/)
+  await assert.rejects(capture(pool, Array(101).fill(roomId)), /REPORT_TOO_LARGE/)
+  for (const role of ['room_booking_app','room_booking_mail']) {
+    const { rows: [{ allowed }] } = await pool.query(
+      "SELECT has_function_privilege($1,'public.capture_report_input(text[],date,date)','EXECUTE') AS allowed", [role])
+    assert.equal(allowed, false)
+  }
+})
+
+test('administrative cancellation is visible only after its transaction commits', async t => {
+  const { roomId, params } = await adminCancelFixture(t)
+  const cancel = client => client.query(adminCancelSql, params)
+  assert.equal((await observePending([roomId], cancel, 'ROLLBACK')).bookings[0].canceled, false)
+  assert.equal((await observePending([roomId], cancel)).bookings[0].canceled, true)
+})
+
+test('a concurrent move invalidates the discovered source before version checks', async t => {
+  const { roomId, params: cancel, actor, id, otherRoomId, verify } = await adminCancelFixture(t)
+  const move = [actor, randomUUID(), 'a'.repeat(64), id, otherRoomId, '2030-01-07', '10:00']
+  const stale = await waitForMove(cancel,
+    client => client.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [roomId]),
+    client => client.query(moveSql, move), adminCancelSql)
+  assert.equal(stale.code, '40001')
+  await assert.rejects(pool.query(adminCancelSql, cancel), /STALE_BOOKING/)
+  await verify(1)
+})
+
+test('a timed-out report releases earlier room locks on rollback and can retry', async t => {
+  const { roomId, otherRoomId } = await createBookingFixtures(t)
+  const rooms = [roomId, otherRoomId].sort()
+  const writer = await pool.connect()
+  const reader = await pool.connect()
+  try {
+    await writer.query('BEGIN')
+    await writer.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [rooms[1]])
+    await reader.query('BEGIN')
+    await assert.rejects(capture(reader, rooms), { code: '55P03' })
+    await reader.query('ROLLBACK')
+    await writer.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE NOWAIT', [rooms[0]])
+    await writer.query('COMMIT')
+    assert.deepEqual((await capture(reader, rooms)).rooms, rooms)
+  } finally {
+    await reader.query('ROLLBACK')
+    await writer.query('ROLLBACK')
+    reader.release()
+    writer.release()
+  }
+})
+
+test('report policy boundaries retain one predecessor and exclude the end instant', async t => {
+  const { roomId } = await createBookingFixtures(t)
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query("SET LOCAL TIME ZONE 'UTC'")
+    // Backdate only this fixture inside the transaction to exercise exact local midnights.
+    await client.query('DELETE FROM room_policy_history WHERE room_id=$1', [roomId])
+    await client.query("UPDATE room_policy_coverage SET started_at='2020-01-01T04:00:00Z' WHERE room_id=$1", [roomId])
+    await client.query(`INSERT INTO room_policy_history
+      (room_id,coverage_start,version,effective_at,name,active,weekly,closures)
+      SELECT room_id,started_at,ordinal,instant,'Fixture',true,public.room_week(room_id),'[]'
+      FROM room_policy_coverage CROSS JOIN unnest(ARRAY[
+        '2020-01-01T04:00:00Z', '2020-01-02T03:59:59.999999Z',
+        '2020-01-02T04:00:00Z', '2020-01-02T04:00:00.000001Z',
+        '2020-01-03T03:59:59.999999Z', '2020-01-03T04:00:00Z',
+        '2020-01-03T04:00:00.000001Z'
+      ]::timestamptz[]) WITH ORDINALITY AS times(instant,ordinal)
+      WHERE room_id=$1`, [roomId])
+    const day = await capture(client, [roomId], '2020-01-02')
+    assert.deepEqual(day.policies.map(p => p.version), [2, 3, 4, 5])
+    const next = await capture(client, [roomId], '2020-01-03')
+    assert.deepEqual(next.policies.map(p => p.version), [5, 6, 7])
+    assert.equal(next.policies[0].effective_at, day.policies.at(-1).effective_at)
+    assert.equal(day.policies[0].effective_at, '2020-01-02T03:59:59.999999+00:00')
+    assert.equal(day.policies[2].effective_at, '2020-01-02T04:00:00.000001+00:00')
+  } finally {
+    await client.query('ROLLBACK')
+    client.release()
+  }
+})
+
+test('a destination created during the source lock wait cannot bypass room locking', async t => {
+  const { roomId, params, verify, fixtureRooms } = await moveFixture(t)
+  const destination = 'test-' + randomUUID()
+  fixtureRooms.push(destination)
+  params[4] = destination
+  const result = await waitForMove(params,
+    client => client.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [roomId]),
+    client => client.query("INSERT INTO rooms(id,name) VALUES ($1,'New destination')", [destination]))
+  assert.equal(result.message, 'ROOM_NOT_FOUND')
+  await verify(0)
+  const { rows: [{ booking }] } = await pool.query(moveSql, params)
+  assert.equal(booking.roomId, destination)
 })
