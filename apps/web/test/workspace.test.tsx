@@ -6,6 +6,7 @@ import { BrowserRouter, MemoryRouter, useLocation, useNavigate } from 'react-rou
 import { officeDate, type Availability } from '../src/features/availability/availability'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:5173' })
+dom.window.scrollTo = () => {}
 Object.assign(globalThis, {
   window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,

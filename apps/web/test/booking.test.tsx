@@ -7,6 +7,7 @@ import type { Availability } from '../src/features/availability/availability'
 import { canReserve, timeAfter, type BookingRequest } from '../src/features/bookings/booking'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:5173' })
+dom.window.scrollTo = () => {}
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }

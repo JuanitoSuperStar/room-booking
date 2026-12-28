@@ -7,6 +7,7 @@ import type { DirectoryDetail, DirectoryUser, OperationReceipt, UserAction, User
 import { ADMIN_REQUEST_TIMEOUT_MS, AdminApiError, executeUserCommand, listUsers } from '../src/features/admin/adminApi'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:5173' })
+dom.window.scrollTo = () => {}
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
