@@ -51,6 +51,14 @@ Cancellation takes priority. At the database reference time, `upcoming` means be
 
 The existing `GET /api/bookings` remains the upcoming-only list.
 
+## Download a private calendar snapshot
+
+`GET /api/bookings/{bookingId}/calendar.ics` downloads one owned reservation, including completed bookings. The response is a UTF-8 `text/calendar` attachment named `room-booking.ics` with `Cache-Control: private, no-store`. A missing or foreign booking returns 404 even for administrators. Canceled reservations return 409 `ACTION_UNAVAILABLE`.
+
+The event uses the reservation's room snapshot, UTC start and exclusive end, an opaque stable UID and the current booking version as sequence. The summary is “Room booking” unless the owner requests `?includeTitle=true` for this download. Other query parameters, repeated flags and request bodies return 400. If the UTC end falls beyond year 9999, the API returns 400 `INVALID_BOOKING` because iCalendar requires a four-digit year.
+
+Import the file into your calendar manually. After a move, download a fresh file and check the destination calendar for duplicate or stale entries. Remove canceled events manually. A later generic import may leave an earlier private title visible. Remove the earlier entry to hide it.
+
 ## Reschedule an owned reservation
 
 ```js

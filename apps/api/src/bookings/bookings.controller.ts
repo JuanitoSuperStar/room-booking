@@ -1,12 +1,13 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common'
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
-import type { Request } from 'express'
+import type { Request, Response } from 'express'
 import { SESSION_SECURITY_SCHEME } from '../auth/auth-openapi'
 import { BookingGuard } from './booking-guard'
 import { parseBooking, parseBookingId, parseHistory, parseReschedule } from './booking'
 import { BookingsRepository } from './bookings.repository'
 import { bookingError } from './booking-errors'
-import { ApiHistory, ApiReschedule } from './history-openapi'
+import { bookingCalendar } from './calendar'
+import { ApiCalendar, ApiHistory, ApiReschedule } from './history-openapi'
 import { ApiCancelBooking, ApiCreateBooking, ApiListBookings } from './bookings-openapi'
 
 @ApiTags('Bookings')
@@ -32,6 +33,19 @@ export class BookingsController {
   @ApiHistory('rooms')
   rooms(@Req() req: Request) {
     return this.bookings.historyRooms(req.roomBookingActor!)
+  }
+
+  @Get(':bookingId/calendar.ics')
+  @ApiCalendar()
+  async calendar(@Req() req: Request, @Param('bookingId') id: string, @Res({ passthrough: true }) res: Response) {
+    const keys = Object.keys(req.query)
+    if (keys.length && (keys.length !== 1 || req.query.includeTitle !== 'true')) throw bookingError('INVALID_BOOKING')
+    const booking = await this.bookings.detail(req.roomBookingActor!, parseBookingId(id))
+    const file = bookingCalendar(booking, req.query.includeTitle === 'true')
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8')
+    res.setHeader('Content-Disposition', 'attachment; filename="room-booking.ics"')
+    return file
   }
 
   @Get(':bookingId')

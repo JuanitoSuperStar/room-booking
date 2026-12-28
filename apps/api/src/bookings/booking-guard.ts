@@ -19,7 +19,7 @@ export class BookingGuard implements CanActivate {
     if (req.method === 'POST' || req.method === 'PUT') {
       if (!req.is('application/json') || req.roomBookingInvalidAdminInput || Object.keys(req.query).length) throw bookingError('INVALID_BOOKING')
     } else if (req.roomBookingInvalidAdminInput ||
-        (Object.keys(req.query).length && !(req.method === 'GET' && /^\/api\/bookings\/history\/?$/i.test(req.path))) || Number(req.get('Content-Length') ?? 0) > 0 || req.get('Transfer-Encoding')) {
+        (Object.keys(req.query).length && !(req.method === 'GET' && /^\/api\/bookings\/(?:history|[^/]+\/calendar\.ics)\/?$/i.test(req.path))) || Number(req.get('Content-Length') ?? 0) > 0 || req.get('Transfer-Encoding')) {
       throw bookingError('INVALID_BOOKING')
     }
     return true

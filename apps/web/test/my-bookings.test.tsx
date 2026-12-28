@@ -465,3 +465,28 @@ test('a failed availability read and inactive destination retain the selected ro
   assert.ok(room.selectedOptions[0].disabled)
   assert.ok((screen.getByRole('button', { name: 'Confirm reschedule' }) as HTMLButtonElement).disabled)
 })
+
+
+test('calendar export requires fresh consent and allows retry after a failed download', async () => {
+  mockApi()
+  const fetchBooking = globalThis.fetch
+  const requests: string[] = []
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).includes('/calendar.ics')) return fetchBooking(input, init)
+    requests.push(String(input))
+    return new Response(null, { status: 503 })
+  }
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Details for Planning meeting' }))
+  const checkbox = screen.getByRole('checkbox', { name: 'Include private title' }) as HTMLInputElement
+  const download = screen.getByRole('button', { name: 'Download calendar (.ics)' })
+  assert.equal(checkbox.checked, false)
+  fireEvent.click(checkbox)
+  fireEvent.click(download)
+  await screen.findByText('Unable to download the calendar file. Try again.')
+  assert.equal(checkbox.checked, false)
+  fireEvent.click(download)
+  await screen.findByText('Unable to download the calendar file. Try again.')
+  const path = '/api/bookings/' + first.id + '/calendar.ics'
+  assert.deepEqual(requests, [path + '?includeTitle=true', path])
+})

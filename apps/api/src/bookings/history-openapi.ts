@@ -31,6 +31,22 @@ const queries: Record<string, SchemaObject> = {
   pageSize: { ...number, minimum: 1, maximum: 100, default: 20 },
 }
 
+export function ApiCalendar() {
+  return applyDecorators(
+    ApiOperation({ summary: 'Download a private calendar snapshot of an owned booking' }),
+    ApiParam({ name: 'bookingId', schema: uuid, example: row.id }),
+    ApiQuery({ name: 'includeTitle', required: false, schema: { type: 'string', enum: ['true'] },
+      description: 'Opt in to including the private title. Omit for a generic title.' }),
+    ApiResponse({ status: 200, description: 'Private, uncached attachment named room-booking.ics.',
+      content: { 'text/calendar': { schema: { type: 'string', format: 'binary' } } } }),
+    ApiResponse({ status: 400, ...responseError('INVALID_BOOKING', 'Invalid query, body, booking ID or UTC date outside the iCalendar range.') }),
+    ApiResponse({ status: 401, ...responseError('AUTHENTICATION_REQUIRED', 'Sign in to continue.') }),
+    ApiResponse({ status: 404, ...responseError('BOOKING_NOT_FOUND', 'Unknown or foreign booking.') }),
+    ApiResponse({ status: 409, ...responseError('ACTION_UNAVAILABLE', 'Canceled booking.') }),
+    ApiResponse({ status: 503, ...responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Identity or database unavailable.') }),
+  )
+}
+
 export function ApiHistory(kind: 'history' | 'rooms' | 'detail') {
   const detail = kind === 'detail', rooms = kind === 'rooms'
   const path = detail ? row.id : rooms ? 'history/rooms' : 'history?status=completed&page=1&pageSize=20'

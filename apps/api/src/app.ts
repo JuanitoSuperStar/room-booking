@@ -47,7 +47,8 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
         catch { req.roomBookingInvalidAdminInput = true }
       }
       const move = req.method === 'PUT' && /^\/[^/]+\/reschedule\/?$/i.test(req.path)
-      if (move || (req.method === 'DELETE' || req.method === 'GET' || req.method === 'HEAD') && /^\/[^/]+\/?$/.test(req.path)) {
+      const calendar = (req.method === 'GET' || req.method === 'HEAD') && /^\/[^/]+\/calendar\.ics\/?$/i.test(req.path)
+      if (move || calendar || (req.method === 'DELETE' || req.method === 'GET' || req.method === 'HEAD') && /^\/[^/]+\/?$/.test(req.path)) {
         try {
           decodeURIComponent(req.path)
         } catch {
