@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
+import { deleteFixtureRooms } from './room-fixtures.mjs'
 import { Pool } from 'pg'
 import { request, browser, redirect, signIn, signInAdministrator, startLogin, submit, assertProfile,
   origin, keycloak, issuer } from './directory-browser.mjs'
@@ -125,7 +126,7 @@ async function fixtureOwner(t) {
         await db.query(`DELETE FROM bookings WHERE employee_id = ANY($1::uuid[])`, [ids])
         await db.query(`DELETE FROM employees WHERE id = ANY($1::uuid[])`, [ids])
       }
-      if (rooms.size) await db.query('DELETE FROM rooms WHERE id = ANY($1::text[])', [[...rooms]])
+      if (rooms.size) await deleteFixtureRooms(db, [...rooms])
       for (const id of messages) await request(`${mailpit}/api/v1/message/${encodeURIComponent(id)}`, { method: 'DELETE' })
     } finally { await db.end() }
   })

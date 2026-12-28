@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { deleteFixtureRooms } from './room-fixtures.mjs'
 import { Pool } from 'pg'
 import { AuthStore } from '../apps/api/dist/auth/auth-store.js'
 import { DirectoryProviderError } from '../apps/api/dist/admin/keycloak-directory.js'
@@ -425,7 +426,7 @@ test('incomplete login metadata preserves a pending mail binding without complet
   t.after(async () => {
     await store.onApplicationShutdown()
     await owner.query('DELETE FROM bookings WHERE employee_id=$1', [actor.employeeId])
-    await owner.query('DELETE FROM rooms WHERE id=$1', [roomId])
+    await deleteFixtureRooms(owner, [roomId])
     await owner.query('DELETE FROM app_sessions WHERE sid=$1', [actor.sessionId])
     await owner.query('DELETE FROM employees WHERE id=$1', [actor.employeeId])
     await owner.end()

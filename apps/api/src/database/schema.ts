@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, date, primaryKey, foreignKey, index, integer, json, jsonb, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
+import { boolean, check, date, primaryKey, foreignKey, index, uniqueIndex, integer, json, jsonb, pgTable, text, timestamp, unique, uuid, varchar } from 'drizzle-orm/pg-core'
 
 export const employees = pgTable(
   'employees',
@@ -115,6 +115,33 @@ export const roomClosures = pgTable('room_closures', {
   check('closure_kind', sql`${table.kind} IN ('holiday','maintenance','other')`),
   check('closure_reason', sql`char_length(${table.reason}) BETWEEN 5 AND 200 AND ${table.reason} !~ '[[:cntrl:]]'`),
   check('closure_date', sql`${table.date} BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'`),
+])
+
+export const roomPolicyCoverage = pgTable('room_policy_coverage', {
+  roomId: text('room_id').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  origin: text('origin').notNull(),
+}, table => [
+  primaryKey({ columns: [table.roomId, table.startedAt] }),
+  check('coverage_origin', sql`${table.origin} IN ('migration','creation','recovery')`),
+  check('coverage_end', sql`${table.endedAt} IS NULL OR ${table.endedAt} > ${table.startedAt}`),
+  uniqueIndex('coverage_open').on(table.roomId).where(sql`${table.endedAt} IS NULL`),
+])
+
+export const roomPolicyHistory = pgTable('room_policy_history', {
+  roomId: text('room_id').notNull(),
+  coverageStart: timestamp('coverage_start', { withTimezone: true }).notNull(),
+  version: integer('version').notNull(),
+  effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull(),
+  name: text('name').notNull(),
+  active: boolean('active').notNull(),
+  weekly: jsonb('weekly').notNull(),
+  closures: jsonb('closures').notNull(),
+}, table => [
+  primaryKey({ columns: [table.roomId, table.coverageStart, table.version] }),
+  foreignKey({ columns: [table.roomId, table.coverageStart], foreignColumns: [roomPolicyCoverage.roomId, roomPolicyCoverage.startedAt] }),
+  check('policy_effective', sql`${table.effectiveAt} >= ${table.coverageStart}`),
 ])
 
 export const bookings = pgTable(

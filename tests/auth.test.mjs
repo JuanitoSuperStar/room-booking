@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { test } from 'node:test'
+import { deleteFixtureRooms } from './room-fixtures.mjs'
 import pg from 'pg'
 import { keycloakLoginAction } from './keycloak-login-form.mjs'
 
@@ -470,7 +471,7 @@ test('AC-02 returns private daily availability for an authenticated employee', a
   t.after(async () => {
     try {
       await database.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [room, otherRoom])
-      await database.query('DELETE FROM rooms WHERE id IN ($1, $2)', [room, otherRoom])
+      await deleteFixtureRooms(database, [room, otherRoom])
       await database.query('DELETE FROM employees WHERE id = $1', [fixtureId])
     } finally {
       await database.end()
@@ -566,7 +567,7 @@ test('AC-03/04/05 creates employee-owned bookings and resolves overlaps atomical
   t.after(async () => {
     try {
       await admin.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
-      await admin.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
+      await deleteFixtureRooms(admin, [roomId, otherRoomId])
     } finally {
       await admin.end()
     }
@@ -698,7 +699,7 @@ test('AC-06/07 lists private upcoming bookings and safely cancels only the owner
     try {
       await admin.query('DELETE FROM domain_commands WHERE target_id IN (SELECT id::text FROM bookings WHERE room_id IN ($1,$2))', [roomId, otherRoomId])
       await admin.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
-      await admin.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
+      await deleteFixtureRooms(admin, [roomId, otherRoomId])
     } finally {
       await admin.end()
     }
@@ -933,7 +934,7 @@ test('the notification inbox is private, persistent and updated exactly once per
   t.after(async () => {
     try {
       await admin.query('DELETE FROM bookings WHERE room_id = $1', [roomId])
-      await admin.query('DELETE FROM rooms WHERE id = $1', [roomId])
+      await deleteFixtureRooms(admin, [roomId])
     } finally {
       await admin.end()
     }
@@ -1107,7 +1108,7 @@ test('room management binds impact to the actor, room and current reservations, 
       await db.query('DELETE FROM domain_audit WHERE actor_id=$1', [adminId])
       await db.query('DELETE FROM domain_commands WHERE actor_id=$1', [adminId])
       await db.query('DELETE FROM bookings WHERE room_id=$1', [id])
-      await db.query('DELETE FROM rooms WHERE id=$1', [id])
+      await deleteFixtureRooms(db, [id])
     } finally { await db.end() }
   })
   async function call(client, url, status, code, options) {

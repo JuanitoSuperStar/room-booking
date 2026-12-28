@@ -58,6 +58,8 @@ async function createBookingFixtures(t) {
     await pool.query('DELETE FROM domain_commands WHERE actor_id=$1', [employeeId])
     await pool.query('DELETE FROM bookings WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
     await pool.query('DELETE FROM rooms WHERE id IN ($1, $2)', [roomId, otherRoomId])
+    await pool.query('DELETE FROM room_policy_history WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
+    await pool.query('DELETE FROM room_policy_coverage WHERE room_id IN ($1, $2)', [roomId, otherRoomId])
     await pool.query("DELETE FROM app_sessions WHERE sess->>'employeeId' IN ($1, $2)", [employeeId, otherEmployeeId])
     await pool.query('DELETE FROM employees WHERE id IN ($1, $2)', [employeeId, otherEmployeeId])
   })
@@ -277,6 +279,79 @@ test('the last supported date excludes bookings ending in year 10000', async t =
   await book('23:00')
 })
 
+test('room policy history is private and captures defaults, closures and lifecycle changes once', async t => {
+  const { actor, roomId } = await createBookingFixtures(t)
+  actor.role = 'administrator'
+  await pool.query("UPDATE employees SET access_role='administrator' WHERE id=$1", [actor.employeeId])
+  await pool.query('UPDATE app_sessions SET sess=$2 WHERE sid=$1',
+    [actor.sessionId, { ...actor, verified: true, assurance: '2', roles: ['employee', 'administrator'] }])
+  const history = async () => (await pool.query(
+    'SELECT version,name,active,weekly,closures FROM room_policy_history WHERE room_id=$1 ORDER BY version', [roomId])).rows
+  const [initial] = await history()
+  assert.equal(initial.weekly.length, 7)
+  assert.deepEqual(initial.weekly[0].windows, [{ startTime: '08:00', endTime: '18:00' }])
+  assert.deepEqual(initial.closures, [])
+  const { rows: [coverage] } = await pool.query(`SELECT origin,started_at=effective_at AS baseline
+    FROM room_policy_coverage JOIN room_policy_history USING(room_id) WHERE room_id=$1`, [roomId])
+  assert.deepEqual(coverage, { origin: 'creation', baseline: true })
+
+  for (const role of ['room_booking_app', 'room_booking_mail']) {
+    const { rows: [grants] } = await pool.query(`SELECT
+      has_table_privilege($1,'public.room_policy_history','SELECT,INSERT,UPDATE,DELETE') AS history,
+      has_table_privilege($1,'public.room_policy_coverage','SELECT,INSERT,UPDATE,DELETE') AS coverage,
+      has_function_privilege($1,'public.record_room_policy(text,timestamptz,text)','EXECUTE') AS capture`, [role])
+    assert.deepEqual(grants, { history: false, coverage: false, capture: false })
+  }
+
+  const schedule = async (change, key = randomUUID()) => {
+    const { rows: [{ preview }] } = await pool.query('SELECT public.preview_room_schedule($1,$2,$3) AS preview', [actor, roomId, change])
+    const { rows: [{ receipt }] } = await pool.query('SELECT public.apply_room_schedule($1,$2,$3,$4,$5,$6,$7) AS receipt',
+      [actor, key, 'a'.repeat(64), roomId, change, preview.digest, preview.expiresAtMs])
+    return receipt
+  }
+  const reason = 'Private maintenance note'
+  const closure = { date: '2030-01-07', startTime: '12:00', endTime: '14:00', kind: 'maintenance', reason }
+  const created = await schedule({ ...closure, version: 1, action: 'closure_create' })
+  const closureId = created.body.closure.id
+  await schedule({ ...closure, closureId, endTime: '15:00', version: 2, action: 'closure_update' })
+  await schedule({ closureId, reason, version: 3, action: 'closure_delete' })
+
+  const command = (action, data, key, impact) => pool.query('SELECT public.apply_room_command($1,$2,$3,$4,$5,$6,$7,$8)',
+    [actor, key, 'b'.repeat(64), action, roomId, data, impact?.digest, impact?.expiresAtMs])
+  const key = randomUUID()
+  await command('edit', { version: 4, name: 'Renamed' }, key)
+  await command('edit', { version: 4, name: 'Renamed' }, key)
+  const { rows: [{ preview }] } = await pool.query('SELECT public.preview_room_deactivation($1,$2,$3) AS preview', [actor, roomId, 5])
+  await command('status', { version: 5, active: false, reason }, randomUUID(), preview)
+  await command('status', { version: 6, active: true, reason }, randomUUID())
+  const snapshots = await history()
+  assert.deepEqual(snapshots.map(row => row.version), [1, 2, 3, 4, 5, 6, 7])
+  assert.deepEqual(snapshots[1].closures, [{ date: closure.date, startMinute: 720, endMinute: 840 }])
+  assert.equal(snapshots[2].closures[0].endMinute, 900)
+  assert.deepEqual(snapshots[3].closures, [])
+  assert.equal(snapshots[3].name, initial.name)
+  assert.equal(snapshots[4].name, 'Renamed')
+  assert.deepEqual(snapshots.slice(-2).map(row => row.active), [false, true])
+
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query("UPDATE room_policy_history SET effective_at='infinity' WHERE room_id=$1 AND version=7", [roomId])
+    await client.query('SAVEPOINT before_change')
+    const failedKey = randomUUID()
+    await assert.rejects(client.query('SELECT public.apply_room_command($1,$2,$3,$4,$5,$6,NULL,NULL)',
+      [actor, failedKey, 'c'.repeat(64), 'edit', roomId, { version: 7, name: 'Failed' }]), /clock regression/)
+    await client.query('ROLLBACK TO before_change')
+    assert.equal((await client.query('SELECT version FROM rooms WHERE id=$1', [roomId])).rows[0].version, 7)
+    for (const table of ['domain_commands', 'domain_audit']) {
+      assert.equal((await client.query('SELECT 1 FROM ' + table + ' WHERE operation_id=$1', [failedKey])).rowCount, 0)
+    }
+  } finally {
+    await client.query('ROLLBACK')
+    client.release()
+  }
+})
+
 test('an expired schedule preview cannot commit and competing edits share the room version', async t => {
   const { actor, roomId } = await createBookingFixtures(t)
   actor.role = 'administrator'
@@ -293,6 +368,9 @@ test('an expired schedule preview cannot commit and competing edits share the ro
   assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1)
   assert.equal(outcomes.find(result => result.status === 'rejected').reason.message, 'STALE_ROOM')
   assert.equal((await pool.query('SELECT version FROM rooms WHERE id=$1', [roomId])).rows[0].version, 2)
+  const { rows: versions } = await pool.query('SELECT version,weekly FROM room_policy_history WHERE room_id=$1 ORDER BY version', [roomId])
+  assert.deepEqual(versions.map(row => row.version), [1, 2])
+  assert.deepEqual(versions[1].weekly, change.weekly)
   assert.equal((await pool.query('SELECT * FROM room_weekly_windows WHERE room_id=$1', [roomId])).rowCount, 0)
 })
 
