@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
+import { bookingCalendar } from '../apps/api/dist/bookings/calendar.js'
 import { createApp } from '../apps/api/dist/app.js'
 import { KeycloakReader, ReaderPermissionError } from '../apps/api/dist/auth/keycloak-reader.js'
 import { SessionAccess } from '../apps/api/dist/auth/session-access.js'
@@ -11,6 +12,33 @@ import { UserManagementService } from '../apps/api/dist/admin/user-management.se
 import { KeycloakDirectory } from '../apps/api/dist/admin/keycloak-directory.js'
 import { hasRepeatedJsonFields, parseAdminCommand, parseDirectoryQuery, parseUuid } from '../apps/api/dist/admin/admin-contract.js'
 import { verifyWebSurface } from './web-smoke.mjs'
+
+test('calendar snapshots preserve identity and fold escaped UTF-8 across UTC midnight', () => {
+  const booking = {
+    id: '1f67f1fc-77ea-414f-abad-31c0820cfddb', version: 1, status: 'completed',
+    date: '2030-01-07', startTime: '19:30', durationMinutes: 90,
+    roomName: 'Andes; north, west', title: '🔔'.repeat(30) + '\\test\r\nATTENDEE:someone',
+  }
+  const lastDay = { ...booking, date: '9999-12-31', durationMinutes: 30 }
+  assert.match(bookingCalendar({ ...lastDay, startTime: '19:00' }, false), /DTEND:99991231T233000Z/)
+  assert.throws(() => bookingCalendar(lastDay, false), error =>
+    error.getStatus() === 400 && error.getResponse().code === 'INVALID_BOOKING')
+  const generic = bookingCalendar(booking, false)
+  assert.match(generic, /\r\nSUMMARY:Room booking\r\n/)
+  assert.doesNotMatch(generic, /ATTENDEE|🔔/)
+  assert.ok(!generic.includes(booking.id))
+  const personal = bookingCalendar(booking, true)
+  assert.ok(personal.endsWith('\r\n'))
+  assert.ok(personal.split('\r\n').every(line => Buffer.byteLength(line) <= 75))
+  const unfolded = personal.replaceAll('\r\n ', '')
+  assert.ok(unfolded.includes('SUMMARY:' + '🔔'.repeat(30) + '\\\\test\\nATTENDEE:someone\r\n'))
+  assert.ok(unfolded.includes('LOCATION:Andes\\; north\\, west\r\n'))
+  assert.match(unfolded, /DTSTART:20300107T233000Z\r\nDTEND:20300108T010000Z/)
+  const moved = bookingCalendar({ ...booking, version: 2, startTime: '23:30', durationMinutes: 30 }, false)
+  assert.match(moved, /SEQUENCE:2\r\n/)
+  assert.match(moved, /DTEND:20300108T040000Z/)
+  for (const file of [personal, moved]) assert.equal(file.match(/UID:.+/)[0], generic.match(/UID:.+/)[0])
+})
 
 test('serves the web build, health endpoint, and OpenAPI documentation', async () => {
   const app = await createApp(true, {
@@ -227,6 +255,9 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
       assert.ok(operation.responses[200].content['application/json'].example)
       assert.equal((await fetch(base + path.replace('{bookingId}', 'bad'))).status, 401)
     }
+    const calendar = contract.paths['/api/bookings/{bookingId}/calendar.ics'].get
+    assert.deepEqual(Object.keys(calendar.responses), ['200', '400', '401', '404', '409', '503'])
+    assert.ok(calendar.responses[200].content['text/calendar'])
     const reschedule = contract.paths['/api/bookings/{bookingId}/reschedule'].put
     assert.deepEqual(Object.keys(reschedule.responses), ['200', '400', '401', '403', '404', '409', '503'])
     assert.ok(reschedule.parameters.some(param => param.name === 'Idempotency-Key' && param.required))

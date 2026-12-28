@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { CalendarDownload } from './CalendarDownload'
 import { RescheduleForm } from './RescheduleForm'
 import { Dialog } from '../../shared/ui/Dialog'
 import { SessionExpired } from '../availability/availability'
@@ -6,7 +7,7 @@ import { bookingDateLabel, bookingTitle, BookingRequestError, cancelBooking, typ
 
 export function BookingDetailsDialog({ booking, upcoming, checking, failed, onClose, onRescheduled, onCanceled, onRefresh, onSessionExpired, fallbackFocusRef, children }: {
   children?: ReactNode
-  booking: UpcomingBooking
+  booking: UpcomingBooking & { status?: string }
   upcoming: boolean
   checking: boolean
   failed: boolean
@@ -65,6 +66,8 @@ export function BookingDetailsDialog({ booking, upcoming, checking, failed, onCl
           <p>{booking.startTime}–{booking.endTime} · {booking.durationMinutes} minutes</p>
         </div>
         {!confirm && children}
+        {!confirm && !checking && !failed && (upcoming || booking.status === 'completed' || booking.status === 'in_progress') &&
+          <CalendarDownload id={booking.id} hasTitle={!!booking.title} onRefresh={onRefresh} onSessionExpired={onSessionExpired} />}
         {confirm && <p className="booking-summary">This will release your reservation. Availability depends on the room schedule.</p>}
         {checking && <p className="muted" role="status">Checking booking status…</p>}
         {failed && <div className="message failure"><p role="alert">Unable to refresh your bookings.</p><button className="quiet" type="button" onClick={onRefresh} disabled={submitting}>Retry</button></div>}
