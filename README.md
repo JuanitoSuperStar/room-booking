@@ -14,7 +14,7 @@ Room Booking V2 lets employees reserve meeting rooms in Bolivia time, review boo
 
 See the [V2 validation record and browser screenshots](docs/v2-validation.md) for the administrator workspace, rescheduling, audit and mobile preferences.
 
-Follow [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45) for the accepted commit, final CI and publication details for the planned [v2.0.0 release](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.0.0). The upgrade starts from the [V1 release](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v1.0.0) and [validation criteria](docs/v1-acceptance-criteria.md).
+[Room Booking v2.0.0](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.0.0) was published from `main` at `a1e042e`. See [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45) for the release checks. The upgrade starts from the [V1 release](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v1.0.0) and [validation criteria](docs/v1-acceptance-criteria.md).
 
 ## Run everything in Docker
 

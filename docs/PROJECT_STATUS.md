@@ -53,7 +53,7 @@ The following tickets are complete. The linked contracts describe the current AP
 
 ### V2 release validation
 
-[PR #66](https://github.com/JuanitoSuperStar/room-booking/pull/66) covers the [V2 validation record](v2-validation.md), browser screenshots, room deactivation regression and release preparation. The initial checks ran on `main` at `cdfd40e`. Use [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45) for the exact accepted commit, final CI runs and publication details for the planned [v2.0.0 release](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.0.0).
+[PR #66](https://github.com/JuanitoSuperStar/room-booking/pull/66) prepared [Room Booking v2.0.0](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.0.0) and fixed the room deactivation confirmation. The tag points to `a1e042e` on `main`. [Both CI jobs](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52170642637) passed on that commit, including the upgrade from V1. See the [V2 validation record](v2-validation.md) for browser screenshots and [#45](https://github.com/JuanitoSuperStar/room-booking/issues/45) for the release evidence. For deployment, follow the [mail operations guide](booking-email.md) to configure and verify the production SMTP relay.
 
 ## Record progress before switching contexts
 
