@@ -1,5 +1,5 @@
 import { CheckCircle, ChevronLeft, ChevronRight, Clock3, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { dateLabel, effectiveWindows, isCalendarDate, moveDate, officeDate, roomAmenities, type Availability, type RoomAmenity, type Slot } from './availability'
 import { DayStrip, RoomIcon, nextAvailable } from './RoomVisuals'
@@ -42,7 +42,7 @@ function Schedule({ availability, onSelect }: { availability: Availability; onSe
 
   return (
     <>
-      <p className={message ? 'message' : 'sr-only'} role="status">
+      <p className={message ? 'message' : 'availability-count'} role="status">
         {message || `${availableCount} available times`}
       </p>
       {slots.length > 0 && (
@@ -65,14 +65,26 @@ function Schedule({ availability, onSelect }: { availability: Availability; onSe
   )
 }
 
-export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSessionExpired: () => void; onBookingChanged?: () => void }) {
+export type AvailabilityMemory = {
+  search: string
+  location: string
+  capacity: string
+  amenities: RoomAmenity[]
+  selectionRequired: boolean
+  params: URLSearchParams
+}
+
+export function RoomAvailability({ memory, onSessionExpired, onBookingChanged }: { memory?: RefObject<AvailabilityMemory | null>; onSessionExpired: () => void; onBookingChanged?: () => void }) {
   const [params, setParams] = useSearchParams()
+  const [saved] = useState(() => params.size === 0 ? memory?.current : null)
+  const [restoring, setRestoring] = useState(!!saved)
   const requestedDate = params.get('date') ?? ''
   const date = isCalendarDate(requestedDate) ? requestedDate : officeDate()
-  const [search, setSearch] = useState('')
-  const [location, setLocation] = useState('')
-  const [capacity, setCapacity] = useState('')
-  const [amenities, setAmenities] = useState<RoomAmenity[]>([])
+  const [search, setSearch] = useState(saved?.search ?? '')
+  const [location, setLocation] = useState(saved?.location ?? '')
+  const [capacity, setCapacity] = useState(saved?.capacity ?? '')
+  const [amenities, setAmenities] = useState<RoomAmenity[]>(saved?.amenities ?? [])
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const filters = new URLSearchParams()
   if (search.trim()) filters.set('q', search.trim())
   if (location.trim()) filters.set('location', location.trim())
@@ -82,7 +94,7 @@ export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSes
   const hasFilters = !!(search || location || capacity || amenities.length)
 
   const { rooms, roomError, schedules, failed, loading, refresh } = useRoomSchedules(date, onSessionExpired, filters.toString())
-  const [selectionRequired, setSelectionRequired] = useState(false)
+  const [selectionRequired, setSelectionRequired] = useState(saved?.selectionRequired ?? false)
   const previousRoom = useRef<string | undefined>(undefined)
   const requestedRoom = params.get('room')
   const roomToCheck = requestedRoom ?? previousRoom.current
@@ -97,6 +109,20 @@ export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSes
   const agendaHeading = useRef<HTMLHeadingElement>(null)
   const confirmationHeading = useRef<HTMLHeadingElement>(null)
   const notify = useToast()
+
+  useEffect(() => {
+    if (restoring && saved) {
+      setParams(saved.params, { replace: true })
+      setRestoring(false)
+      return
+    }
+    if (!memory) return
+    const next = new URLSearchParams(params)
+    const previous = selectedId ?? previousRoom.current
+    if (previous) next.set('room', previous)
+    next.set('date', date)
+    memory.current = { search, location, capacity, amenities, params: next, selectionRequired }
+  }, [restoring, saved, setParams, memory, params, selectedId, date, search, location, capacity, amenities, selectionRequired])
 
   useEffect(() => {
     if (selectionLost) {
@@ -160,7 +186,18 @@ export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSes
       <div className="availability-body">
         <fieldset className="room-picker">
           <legend>Meeting rooms</legend>
-          <div className="room-catalog-filters">
+          <div className="room-tools">
+            <select aria-label="Meeting room" value={selectedId ?? ''} disabled={!rooms?.length}
+              onChange={event => selectRoom(event.target.value)}>
+              <option value="" disabled>Choose a room</option>
+              {rooms?.map(room => <option key={room.id} value={room.id}>
+                {room.name}{room.capacity != null && ' · ' + room.capacity + ' seats'}
+              </option>)}
+            </select>
+            <button className="quiet" type="button" aria-controls={rooms?.length ? "room-filters room-list" : "room-filters"} aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen(!filtersOpen)}>Filters{hasFilters && ' · Active'}</button>
+          </div>
+          <div id="room-filters" className="room-catalog-filters" hidden={!filtersOpen}>
             <div className="room-catalog-fields">
               <label>Search rooms
                 <input type="search" placeholder="Name or location" maxLength={100} value={search} onChange={event => setSearch(event.target.value)} />
@@ -187,7 +224,7 @@ export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSes
             {hasFilters && <button className="quiet" type="button" onClick={clearFilters}>Clear filters</button>}
           </div>
           {rooms?.length ? (
-            <div className="room-grid">
+            <div id="room-list" className="room-grid" data-expanded={filtersOpen}>
               {rooms.map(room => {
                 return (
                   <label key={room.id} className="room-card" data-room={room.id}>
@@ -225,7 +262,7 @@ export function RoomAvailability({ onSessionExpired, onBookingChanged }: { onSes
 
         <section className="agenda" aria-labelledby="room-heading">
           <div className="agenda-head">
-            <div>
+            <div className="agenda-room">
               <h2 ref={agendaHeading} id="room-heading" tabIndex={-1}>{selected?.name ?? 'Daily agenda'}</h2>
               {availability && <p className="opening-hours">
                 {windows.length ? 'Office hours · ' + windows.map(window => `${window.startTime}–${window.endTime}`).join(' · ') : 'Closed'}

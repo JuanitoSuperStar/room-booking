@@ -30,9 +30,11 @@ const label = (value: string) => value.replaceAll('_', ' ')
 const localTime = (value: string) => new Date(value).toLocaleString('en-US', { timeZone: 'America/La_Paz' })
 const interval = (item: Booking) => item.date + ' · ' + item.startTime + '–' + item.endTime
 
-function Filters({ audit, onApply, onAccess }: {
+function Filters({ audit, applied, onApply, onAccess }: {
+  applied: boolean
   audit: boolean; onApply: (filters: Record<string, string>) => void; onAccess: (err: unknown) => void
 }) {
+  const [expanded, setExpanded] = useState(false)
   const [employees, setEmployees] = useState<{ id: string; name: string }[]>([])
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([])
   const [search, setSearch] = useState('')
@@ -59,12 +61,17 @@ function Filters({ audit, onApply, onAccess }: {
     })
     return () => { controller.abort(); pending.current?.abort() }
   }, [audit])
-  async function findEmployee() {
+  function clearEmployee() {
     pending.current?.abort()
+    setEmployee('')
+    setEmployees([])
+    setError('')
+  }
+
+  async function findEmployee() {
+    clearEmployee()
     const controller = new AbortController()
     pending.current = controller
-    setError('')
-    setEmployees([])
     try {
       const result = await listUsers({ q: search, page: 1, pageSize: 20 }, controller.signal)
       if (controller.signal.aborted) return
@@ -76,37 +83,48 @@ function Filters({ audit, onApply, onAccess }: {
     }
   }
   const fields = audit ? ['area', 'action', 'actorId', 'targetId', 'outcome'] : ['roomId', 'status']
-  return <form className="admin-filters operations-filters" onSubmit={event => {
-    event.preventDefault()
-    const entries = Array.from(new FormData(event.currentTarget).entries())
-    const filters = Object.fromEntries(entries.map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value))
-    if (filters.from && filters.to && filters.from > filters.to) { setError('Choose an end date on or after the start date.'); return }
-    setError('')
-    onApply(filters)
-  }} onReset={() => {
-    pending.current?.abort()
-    setEmployee(''); setSearch(''); setEmployees([]); setError(''); onApply({})
-  }}>
-    {!audit && <>
-      <label>Find employee<input value={search} onChange={event => setSearch(event.target.value)} /></label>
-      <button type="button" className="quiet" disabled={!search.trim()} onClick={findEmployee}>Search employees</button>
-      <label>Employee ID<input name="employeeId" value={employeeId} onChange={event => setEmployee(event.target.value)} /></label>
-      {!!employees.length && <label>Matching employees<select value={employeeId} onChange={event => setEmployee(event.target.value)}>
-        <option value="">Choose an employee</option>
-        {employees.map(user => <option key={user.id} value={user.id}>{user.name} · {user.id}</option>)}
-      </select></label>}
-    </>}
-    {[...fields, 'from', 'to'].map(field => <label key={field}>{labels[field as keyof typeof labels]}
-      {choices[field] ? <select name={field}><option value="">All</option>
-        {choices[field].map(value => <option value={value} key={value}>{label(value)}</option>)}
-      </select> : <input name={field} type={field === 'from' || field === 'to' ? 'date' : 'text'}
-        list={field === 'roomId' ? 'admin-booking-rooms' : undefined} />}
-    </label>)}
-    <datalist id="admin-booking-rooms">{rooms.map(room => <option value={room.id} key={room.id}>{room.name}</option>)}</datalist>
-    <div className="section-actions"><button className="primary">Apply filters</button>
-      <button type="reset" className="quiet">Clear filters</button></div>
-    {error && <p role="alert">{error}</p>}
-  </form>
+  return <>
+    <button className="quiet operations-toggle" type="button" aria-expanded={expanded} aria-controls="operations-filters"
+      onClick={() => setExpanded(!expanded)}>Filters{applied && ' · Active'}</button>
+    <form id="operations-filters" className="admin-filters operations-filters" data-expanded={expanded} onSubmit={event => {
+      event.preventDefault()
+      const entries = Array.from(new FormData(event.currentTarget).entries())
+      const filters = Object.fromEntries(entries.map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value))
+      if (filters.from && filters.to && filters.from > filters.to) { setError('Choose an end date on or after the start date.'); return }
+      setError('')
+      onApply(filters)
+    }} onReset={() => {
+      pending.current?.abort()
+      setEmployee(''); setSearch(''); setEmployees([]); setError(''); onApply({})
+    }}>
+      {!audit && <>
+        <label>Find employee<input value={search} onChange={event => {
+          clearEmployee()
+          setSearch(event.target.value)
+        }} onKeyDown={event => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          if (search.trim()) void findEmployee()
+        }} /></label>
+        <button type="button" className="quiet" disabled={!search.trim()} onClick={findEmployee}>Search employees</button>
+        <label>Employee ID<input name="employeeId" value={employeeId} onChange={event => setEmployee(event.target.value)} /></label>
+        {!!employees.length && <label>Matching employees<select value={employeeId} onChange={event => setEmployee(event.target.value)}>
+          <option value="">Choose an employee</option>
+          {employees.map(user => <option key={user.id} value={user.id}>{user.name} · {user.id}</option>)}
+        </select></label>}
+      </>}
+      {[...fields, 'from', 'to'].map(field => <label key={field}>{labels[field as keyof typeof labels]}
+        {choices[field] ? <select name={field}><option value="">All</option>
+          {choices[field].map(value => <option value={value} key={value}>{label(value)}</option>)}
+        </select> : <input name={field} type={field === 'from' || field === 'to' ? 'date' : 'text'}
+          list={field === 'roomId' ? 'admin-booking-rooms' : undefined} />}
+      </label>)}
+      <datalist id="admin-booking-rooms">{rooms.map(room => <option value={room.id} key={room.id}>{room.name}</option>)}</datalist>
+      <div className="section-actions"><button className="primary">Apply filters</button>
+        <button type="reset" className="quiet">Clear filters</button></div>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </>
 }
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -301,7 +319,7 @@ function Operations({ audit, active, onPermissionDenied, onSessionExpired, onCha
           <h2 ref={heading} tabIndex={-1}>{audit ? 'Administrative events' : 'Booking overview'}</h2>
           <button className="quiet" onClick={refresh}>Refresh</button>
         </div>
-        <Filters audit={audit} onAccess={access} onApply={values => { setFilters(values); setPage(1); refresh() }} />
+        <Filters audit={audit} applied={Object.keys(filters).length > 0} onAccess={access} onApply={values => { setFilters(values); setPage(1); refresh() }} />
         {error && <div className="message failure"><p role="alert">{error}</p><button className="quiet" onClick={refresh}>Retry</button></div>}
         {!error && !result && <p role="status" className="message">Loading…</p>}
         {result && <>

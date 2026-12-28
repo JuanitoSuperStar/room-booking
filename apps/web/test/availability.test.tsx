@@ -142,9 +142,13 @@ test('filters the real catalog by name, location, capacity and all amenities wit
     <RoomAvailability onSessionExpired={() => assert.fail('Unexpected expired session')} /><RouteProbe />
   </ToastProvider></MemoryRouter>)
   await screen.findByText('19 available times')
+  const picker = screen.getByRole('combobox', { name: 'Meeting room' })
+  assert.ok(picker.textContent?.includes('Andes · 8 seats'))
   assert.ok(screen.getByText('Location: North office · Capacity: 8 seats'))
   assert.ok(screen.getByText('Location: Not set · Capacity: Not set'))
   assert.ok(screen.getByText('No amenities recorded'))
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+  assert.equal(document.getElementById('room-list')?.dataset.expanded, 'true')
   fireEvent.change(screen.getByLabelText('Search rooms'), { target: { value: 'South' } })
   fireEvent.change(screen.getByLabelText('Location'), { target: { value: 'office' } })
   fireEvent.change(screen.getByLabelText('Minimum capacity'), { target: { value: '10' } })

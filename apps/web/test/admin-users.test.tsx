@@ -361,6 +361,7 @@ test('email outcomes distinguish failed and unknown delivery and unresolved revi
   await screen.findByRole('heading', { name: 'Change requires review' })
   assert.ok((screen.getByRole('button', { name: 'Add user' }) as HTMLButtonElement).disabled)
   fireEvent.click(screen.getByRole('link', { name: 'Dashboard' })); await screen.findByRole('heading', { name: 'Welcome to your workspace' })
+  fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
   fireEvent.click(screen.getByRole('link', { name: 'Users & roles' })); await screen.findByRole('heading', { name: 'Change requires review' })
 })
 

@@ -25,6 +25,7 @@ afterEach(() => {
   cleanup()
   globalThis.fetch = originalFetch
   window.sessionStorage.clear()
+  window.localStorage.clear()
   window.history.replaceState(null, '', '/')
 })
 after(() => dom.window.close())
@@ -233,6 +234,7 @@ test('rooms navigation and direct links require administrator access', async () 
   mockApi({ identity: () => administrator })
   render(<MemoryRouter initialEntries={['/ADMIN/Rooms']}><App /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'Room directory' })
+  fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
   assert.ok(screen.getByRole('link', { name: 'Rooms' }))
 })
 
@@ -240,17 +242,18 @@ test('administrators retain the employee workspace and can open their protected 
   mockApi({ identity: () => administrator })
   render(<MemoryRouter initialEntries={['/dashboard']}><App /></MemoryRouter>)
   await screen.findByRole('heading', { name: 'Welcome to your workspace' })
-  for (const destination of ['Dashboard', 'Availability', 'My bookings', 'Notifications']) {
+  for (const destination of ['Dashboard', 'Availability', 'My bookings', /Open notifications/]) {
     assert.ok(screen.getByRole('link', { name: destination }))
   }
+  fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
   const usersLink = screen.getByRole('link', { name: 'Users & roles' })
   fireEvent.click(usersLink)
   await screen.findByRole('heading', { name: 'Users & roles' })
-  assert.equal(usersLink.getAttribute('aria-current'), 'page')
   await screen.findByRole('heading', { name: 'Directory' })
   assert.ok(within(screen.getByRole('button', { name: 'Administrator account' })).getByText('Office administrator'))
   fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
   const dialog = await screen.findByRole('dialog', { name: 'Your account' })
+  assert.equal(within(dialog).getByRole('link', { name: 'Users & roles' }).getAttribute('aria-current'), 'page')
   assert.ok(within(dialog).getByText('Office administrator'))
   assert.ok(within(dialog).getByText('Administrator · Signed in with Keycloak'))
   assert.ok(within(dialog).getByText(employeeId))
@@ -353,4 +356,69 @@ test('shared dialog handles Escape and restores focus; toast warning is accessib
   assert.equal(screen.getByRole('status').textContent, 'Select another time.')
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }))
   assert.equal(screen.queryByText('Select another time.'), null)
+})
+
+test('the account remembers appearance across visits and restores system colors', async () => {
+  mockApi()
+  const visit = () => render(<MemoryRouter initialEntries={['/dashboard']}><App /></MemoryRouter>)
+  const first = visit()
+  const account = await screen.findByRole('button', { name: 'Employee account' })
+  fireEvent.click(account)
+  const select = screen.getByRole('combobox', { name: 'Appearance' })
+  assert.equal(document.documentElement.style.colorScheme, 'light dark')
+  fireEvent.change(select, { target: { value: 'dark' } })
+  assert.equal(document.documentElement.style.colorScheme, 'dark')
+  first.unmount()
+  visit()
+  await screen.findByRole('button', { name: 'Employee account' })
+  assert.equal(document.documentElement.style.colorScheme, 'dark')
+  fireEvent.click(screen.getByRole('button', { name: 'Employee account' }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Appearance' }), { target: { value: 'system' } })
+  assert.equal(document.documentElement.style.colorScheme, 'light dark')
+})
+
+test('returning to availability restores filters and selection, while explicit room links take precedence', async () => {
+  mockApi()
+  render(<MemoryRouter initialEntries={['/availability?room=room-tunari&date=2030-01-07']}><App /><RouteProbe /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Tunari' })
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+  fireEvent.change(screen.getByLabelText('Search rooms'), { target: { value: 'Tunari' } })
+  await screen.findByRole('heading', { name: 'Tunari' })
+  fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }))
+  await screen.findByRole('heading', { name: 'Welcome to your workspace' })
+  fireEvent.click(screen.getByRole('link', { name: 'Availability' }))
+  await screen.findByRole('heading', { name: 'Tunari' })
+  assert.equal(screen.getByLabelText('Current route').textContent, '/availability?room=room-tunari&date=2030-01-07')
+  assert.equal((screen.getByLabelText('Search rooms') as HTMLInputElement).value, 'Tunari')
+  fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }))
+  fireEvent.click(await screen.findByRole('link', { name: /Sajama Next at/ }))
+  await screen.findByRole('heading', { name: 'Sajama' })
+  assert.equal((screen.getByLabelText('Search rooms') as HTMLInputElement).value, '')
+})
+
+test('leaving during a filtered catalog request preserves explicit reselection when the old room disappears', async () => {
+  mockApi()
+  const fetchCatalog = globalThis.fetch
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  globalThis.fetch = async (input, init) => {
+    if (String(input).includes('/api/rooms?q=')) {
+      await pending
+      return Response.json([rooms[1]])
+    }
+    return fetchCatalog(input, init)
+  }
+  render(<MemoryRouter initialEntries={['/availability']}><App /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Andes' })
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+  fireEvent.change(screen.getByLabelText('Search rooms'), { target: { value: 'Sajama' } })
+  fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }))
+  await screen.findByRole('heading', { name: 'Welcome to your workspace' })
+  fireEvent.click(screen.getByRole('link', { name: 'Availability' }))
+  release()
+  await screen.findByText('Choose a meeting room to view its availability.')
+  const picker = screen.getByRole('combobox', { name: 'Meeting room' }) as HTMLSelectElement
+  assert.equal(picker.value, '')
+  fireEvent.change(picker, { target: { value: 'room-sajama' } })
+  await screen.findByRole('heading', { name: 'Sajama' })
 })
