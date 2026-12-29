@@ -114,3 +114,61 @@ test('historical La Paz offsets include seconds and use later transition boundar
     { date: '1932-03-20', startMinute: 1410, endMinute: 1430 },
   ]).openMinutes, 40)
 })
+
+test('report filters require valid inclusive dates and a unique bounded room scope', async () => {
+  const { parseReportQuery } = await import('../dist/reports/reports.controller.js')
+  const path = '/api/admin/reports/utilization?from=2024-01-01&to=2024-12-31'
+  assert.deepEqual(parseReportQuery(path), { from: '2024-01-01', to: '2024-12-31', rooms: null })
+  assert.deepEqual(parseReportQuery(path + '&roomId=A&roomId=B').rooms, ['A', 'B'])
+  const rooms = Array.from({ length: 100 }, (_, index) => '&roomId=' + index).join('')
+  assert.equal(parseReportQuery(path + rooms).rooms.length, 100)
+  for (const suffix of ['&roomId=', '&roomId=..', '&roomId=%FF', '&roomId=A&roomId=A', '&roomId[]=A',
+    '&from=2024-01-01', '&unknown=1', rooms + '&roomId=100']) {
+    assert.throws(() => parseReportQuery(path + suffix), { status: 400 })
+  }
+  for (const dates of ['from=2024-01-01', 'from=2024-01-01&to=2025-01-01', 'from=2024-02-30&to=2024-03-01',
+    'from=2024-01-02&to=2024-01-01', 'from=0000-01-01&to=0000-01-01']) {
+    assert.throws(() => parseReportQuery('/api/admin/reports/utilization?' + dates), { status: 400 })
+  }
+})
+
+test('report capture retries once in a fresh transaction and never exposes failed input', async () => {
+  const { captureReport } = await import('../dist/reports/reports.repository.js')
+  const query = { from: date, to: date, rooms: ['a'] }
+  async function run(failures, status, attempts) {
+    const events = []
+    let count = 0
+    const pool = {
+      async connect() {
+        const id = ++count
+        return {
+          async query(sql) {
+            if (sql.startsWith('SET LOCAL')) events.push('bounded')
+            if (sql.includes('read_room_utilization')) {
+              const code = failures[id - 1]
+              if (code) throw Object.assign(new Error('private details'), { code })
+              return { rows: [{ input: { id } }] }
+            }
+            if (['BEGIN', 'ROLLBACK', 'COMMIT'].includes(sql)) events.push(sql)
+            return { rowCount: 1 }
+          },
+          release() { events.push('release') },
+        }
+      },
+    }
+    const result = captureReport(pool, {}, query)
+    if (status) {
+      await assert.rejects(result, error => error.status === status && !JSON.stringify(error.getResponse()).includes('private details'))
+    } else assert.deepEqual(await result, { id: attempts })
+    assert.equal(count, attempts)
+    assert.equal(events.filter(event => event === 'bounded').length, attempts)
+    assert.equal(events.filter(event => event === 'release').length, attempts)
+    assert.equal(events.filter(event => event === 'COMMIT').length, status ? 0 : 1)
+    assert.equal(events.filter(event => event === 'ROLLBACK').length, status ? attempts : attempts - 1)
+  }
+  await run(['40001'], null, 2)
+  await run(['40P01', '40001'], 503, 2)
+  await run(['55P03'], 503, 1)
+  await run(['57014'], 503, 1)
+  await run(['P0001'], 503, 1)
+})

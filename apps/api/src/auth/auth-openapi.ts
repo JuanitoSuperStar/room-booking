@@ -55,7 +55,7 @@ export const sessionProfileResponse = {
           employeeId: { type: 'string', format: 'uuid' },
           displayName: { type: 'string' },
           roles: { type: 'array', items: { type: 'string', enum: ['employee', 'administrator'] } },
-          permissions: { type: 'array', items: { type: 'string', enum: [...ADMIN_PERMISSIONS] } },
+          permissions: { type: 'array', items: { type: 'string', enum: [...ADMIN_PERMISSIONS, 'reports:read'] } },
         },
       },
       example: {

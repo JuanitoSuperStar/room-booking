@@ -423,3 +423,13 @@ test('leaving during a filtered catalog request preserves explicit reselection w
   fireEvent.change(picker, { target: { value: 'room-sajama' } })
   await screen.findByRole('heading', { name: 'Sajama' })
 })
+
+test('report access is optional for administrators and rejected on employee profiles', async () => {
+  const { readWorkspaceIdentity } = await import('../src/app/session')
+  const granted = { ...administrator, permissions: [...administrator.permissions, 'reports:read'] }
+  assert.deepEqual(readWorkspaceIdentity(granted), granted)
+  assert.deepEqual(readWorkspaceIdentity(administrator), administrator)
+  assert.throws(() => readWorkspaceIdentity({ ...employee, permissions: ['reports:read'] }))
+  assert.throws(() => readWorkspaceIdentity({ ...granted, permissions: [...granted.permissions, 'reports:read'] }))
+  assert.throws(() => readWorkspaceIdentity({ ...granted, permissions: granted.permissions.slice(1) }))
+})

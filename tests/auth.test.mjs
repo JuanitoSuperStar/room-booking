@@ -239,6 +239,51 @@ test('administrator sign-in requires Keycloak OTP and grants the protected acces
   await signOut(client)
 })
 
+test('reporting requires a current explicit administrator grant and returns aggregate data only', async t => {
+  const user = await disposableUser(t, ['employee', 'administrator'])
+  const admin = browser(), employee = browser()
+  const profile = await signInAdministrator(admin, user.username, user.password, 'Report fixture')
+  await signIn(employee, ...accounts[0])
+  const db = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking', password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await db.connect()
+  t.after(() => db.end())
+  const { rows: [actor] } = await db.query('SELECT access_generation FROM employees WHERE id=$1', [profile.employeeId])
+  const grant = enabled => db.query('CALL public.set_report_access($1,$2,$3)', [profile.employeeId, actor.access_generation, enabled])
+  const url = origin + '/api/admin/reports/utilization?from=2030-01-07&to=2030-01-07&roomId=room-andes'
+  async function check(client, status, path = url) {
+    const response = await client.visit(path)
+    assert.equal(response.status, status, path)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return response.json()
+  }
+  await check(browser(), 401)
+  await check(employee, 403)
+  await check(admin, 403)
+  await grant(true)
+  const expected = { ...profile, permissions: [...profile.permissions, 'reports:read'] }
+  assert.deepEqual(await (await me(admin)).json(), expected)
+  assert.deepEqual(await (await admin.visit(adminAccess)).json(), expected)
+  await check(employee, 403)
+  const report = await check(admin, 200)
+  assert.deepEqual(Object.keys(report).sort(), ['from', 'observedAt', 'rooms', 'to', 'total'])
+  assert.equal(report.rooms.length, 1)
+  assert.equal(report.rooms[0].id, 'room-andes')
+  assert.deepEqual(Object.keys(report.rooms[0]).sort(), ['cancellations', 'elapsed', 'future', 'id', 'name'])
+  for (const bucket of [report.total.elapsed, report.total.future, report.rooms[0].elapsed, report.rooms[0].future]) {
+    assert.deepEqual(Object.keys(bucket).sort(), ['missing', 'openMinutes', 'reservedMinutes', 'retainedMinutes', 'utilization'])
+  }
+  await check(admin, 400, url + '&roomId=room-andes')
+  await check(admin, 400, url + '&roomId=unknown-room')
+  await grant(false)
+  await check(admin, 403)
+  assert.deepEqual(await (await me(admin)).json(), profile)
+  await signOut(admin)
+  await signOut(employee)
+})
+
 test('role removal, account disable and provider logout invalidate old local cookies', async t => {
   const roleUser = await disposableUser(t, ['employee'])
   const roleClients = [browser(), browser()]
