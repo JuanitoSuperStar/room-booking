@@ -1,10 +1,10 @@
-import { ClipboardList, Bell, CalendarCheck, CalendarDays, Clock3, ChevronDown, DoorOpen, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
+import { ChartColumn, ClipboardList, Bell, CalendarCheck, CalendarDays, Clock3, ChevronDown, DoorOpen, LayoutDashboard, Mountain, UserRound, UsersRound } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Dialog } from '../shared/ui/Dialog'
 import { useNotifications } from '../features/notifications/NotificationsProvider'
 import { clearReturnPath } from './returnPath'
-import { isAdministrator, type WorkspaceIdentity } from './session'
+import { canReadReports, isAdministrator, type WorkspaceIdentity } from './session'
 
 export const statusText = {
   pending: 'Checking the API…',
@@ -113,6 +113,9 @@ export function WorkspaceShell({ identity, status, children, appearance, onAppea
               <NavLink to="/admin/users" onClick={() => setAccountOpen(false)} end><UsersRound aria-hidden="true" /> <span>Users &amp; roles</span></NavLink>
               <NavLink to="/admin/rooms" onClick={() => setAccountOpen(false)}><DoorOpen aria-hidden="true" /> <span>Rooms</span></NavLink>
               <NavLink to="/admin/bookings" onClick={() => setAccountOpen(false)} end><CalendarCheck aria-hidden="true" /> <span>Bookings</span></NavLink>
+              {canReadReports(identity) && <NavLink to="/admin/reports" onClick={() => setAccountOpen(false)} end>
+                <ChartColumn aria-hidden="true" /> <span>Room reports</span>
+              </NavLink>}
               <NavLink to="/admin/audit" onClick={() => setAccountOpen(false)} end><ClipboardList aria-hidden="true" /> <span>Audit</span></NavLink>
             </nav>
           )}

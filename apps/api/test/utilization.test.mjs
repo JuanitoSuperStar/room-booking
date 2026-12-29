@@ -172,3 +172,71 @@ test('report capture retries once in a fresh transaction and never exposes faile
   await run(['57014'], 503, 1)
   await run(['P0001'], 503, 1)
 })
+
+test('weekday and hourly breakdowns partition known time, split bookings and withhold incomplete rates', () => {
+  const noon = at('12:00:00')
+  const room = { ...policy('a'), coverage_start: noon, effective_at: noon }
+  const result = report([room], [
+    booking('a', '12:30:00', '13:30:00'), booking('a', '15:00:00', '16:00:00', true),
+  ], {
+    coverage: [{ room_id: 'a', started_at: noon, ended_at: null }], observedAt: at('13:15:00'),
+  })
+  assert.equal(result.weekdays[0].elapsed.incomplete, true)
+  assert.equal(result.weekdays[0].elapsed.utilization, null)
+  assert.equal(result.weekdays[0].future.incomplete, false)
+  assert.equal(result.hours[11].elapsed.incomplete, true)
+  assert.equal(result.hours[12].elapsed.utilization, 0.5)
+  assert.equal(result.hours[13].elapsed.reservedMinutes, 15)
+  assert.equal(result.hours[13].future.reservedMinutes, 15)
+  assert.equal(result.hours[15].cancellations, 1)
+  for (const period of ['elapsed', 'future']) {
+    for (const groups of [result.weekdays, result.hours]) {
+      for (const metric of ['openMinutes', 'reservedMinutes', 'retainedMinutes']) {
+        assert.equal(groups.reduce((sum, group) => sum + group[period][metric], 0), result.total[period][metric])
+      }
+    }
+  }
+})
+
+test('exports preserve the displayed report across subsequent changes and expire with the original session', async () => {
+  const { ReportCache, reportCsv } = await import('../dist/reports/report-export.js')
+  let now = 1_000_000
+  const cache = new ReportCache(() => now)
+  const actor = { employeeId: 'admin', generation: 2, sessionId: 'current' }
+  const result = { ...report([policy('a')], [booking('a', '08:00:00', '09:00:00')]), scope: 'all' }
+  result.rooms[0].name = '  =SUM(1,"2")'
+  const { reportId } = cache.store(actor, result)
+  const csv = reportCsv(cache.read(actor, reportId))
+  assert.ok(csv.includes('"\'  =SUM(1,""2"")"'))
+  assert.ok(csv.includes('"600.00","60.00","0.00","10.00"'))
+  assert.ok(csv.includes('"Weekday 1"'))
+  assert.ok(csv.includes('"Hour 08"'))
+  result.rooms[0].name = 'Changed'
+  result.total.elapsed.openMinutes = 0
+  assert.equal(reportCsv(cache.read(actor, reportId)), csv)
+  for (const change of [{ employeeId: 'other' }, { generation: 3 }, { sessionId: 'different' }]) {
+    assert.throws(() => cache.read({ ...actor, ...change }, reportId), { status: 410 })
+  }
+  now += 299_999
+  assert.equal(reportCsv(cache.read(actor, reportId)), csv)
+  now++
+  assert.throws(() => cache.read(actor, reportId), { status: 410 })
+  const ids = Array.from({ length: 4 }, () => cache.store(actor, result).reportId)
+  assert.throws(() => cache.read(actor, ids[0]), { status: 410 })
+  assert.equal(cache.read(actor, ids[3]).rooms[0].name, 'Changed')
+})
+
+test('CSV includes coverage gaps and neutralizes spreadsheet prefixes', async () => {
+  const { reportCsv } = await import('../dist/reports/report-export.js')
+  const noon = at('12:00:00')
+  const room = { ...policy('a'), coverage_start: noon, effective_at: noon }
+  const result = { ...report([room], [], { coverage: [{ room_id: 'a', started_at: noon, ended_at: null }] }), scope: 'selected' }
+  const [gap] = result.rooms[0].elapsed.missing
+  for (const prefix of ['=', '+', '-', '@', '\t=']) {
+    result.rooms[0].name = prefix + 'room'
+    const csv = reportCsv(result)
+    assert.ok(csv.includes('"\'' + prefix + 'room"'))
+    assert.ok(csv.includes('"' + gap.startEpochMicroseconds + '","' + gap.endEpochMicroseconds + '"'))
+    assert.ok(csv.includes('"Incomplete"'))
+  }
+})

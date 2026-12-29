@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, ServiceUnavailable
 import { Pool } from 'pg'
 import { withActorTransaction, type SessionActor } from '../auth/session-state'
 import { calculateUtilization } from './utilization'
+import { ReportCache, reportCsv } from './report-export'
 
 type ReportInput = {
   capture: Parameters<typeof calculateUtilization>[0]
@@ -43,15 +44,30 @@ export async function captureReport(pool: Pool, actor: SessionActor, query: Repo
 
 @Injectable()
 export class ReportsRepository implements OnApplicationShutdown {
+  private readonly cache = new ReportCache()
   private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 })
 
   async utilization(actor: SessionActor, query: ReportQuery) {
     const { capture, metadata } = await captureReport(this.pool, actor, query)
     try {
-      return calculateUtilization(capture, metadata, query.from, query.to)
+      const report = calculateUtilization(capture, metadata, query.from, query.to)
+      return this.cache.store(actor, { ...report, scope: query.rooms ? 'selected' : 'all' })
     } catch {
       throw new ServiceUnavailableException('The report is temporarily unavailable.')
     }
+  }
+
+  async csv(actor: SessionActor, id: string) {
+    try {
+      await withActorTransaction(this.pool, actor, () => new UnauthorizedException(), async client => {
+        const { rows } = await client.query<{ allowed: boolean }>('SELECT public.report_access($1) AS allowed', [actor])
+        if (!rows[0].allowed) throw new ForbiddenException('Reporting access is required.')
+      }, true)
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw error
+      throw failure(error)
+    }
+    return reportCsv(this.cache.read(actor, id))
   }
 
   onApplicationShutdown() {

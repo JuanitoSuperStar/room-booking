@@ -9,6 +9,10 @@ export function isAdministrator(identity: WorkspaceIdentity) {
   return identity.roles.length === 2
 }
 
+export function canReadReports(identity: WorkspaceIdentity) {
+  return identity.permissions.some(permission => permission === 'reports:read')
+}
+
 export function readWorkspaceIdentity(value: unknown): WorkspaceIdentity {
   if (typeof value !== 'object' || value === null) throw new Error('Invalid session identity')
   const { employeeId, displayName, roles, permissions } = value as Record<string, unknown>
@@ -28,5 +32,5 @@ export function readWorkspaceIdentity(value: unknown): WorkspaceIdentity {
 }
 
 export function workspaceIdentityKey(identity: WorkspaceIdentity) {
-  return JSON.stringify([identity.employeeId, identity.roles])
+  return JSON.stringify([identity.employeeId, identity.roles, canReadReports(identity)])
 }
