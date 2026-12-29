@@ -87,3 +87,4 @@ GRANT EXECUTE ON FUNCTION public.report_access(jsonb) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.read_room_utilization(jsonb,text[],date,date) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.preview_booking_series(jsonb,text,date,date,time,integer,text) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.purge_series_previews() TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.confirm_booking_series(jsonb,uuid,uuid,date[]) TO room_booking_app;

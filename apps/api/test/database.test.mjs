@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import pg from 'pg'
+import { deleteFixtureSeries } from '../../../tests/room-fixtures.mjs'
 
 const connectionString = process.env.DATABASE_URL
 if (!connectionString) throw new Error('DATABASE_URL is required for database tests.')
@@ -56,6 +57,8 @@ async function createBookingFixtures(t) {
   const fixtureRooms = [roomId, otherRoomId]
 
   t.after(async () => {
+    const series = await pool.query('SELECT id FROM booking_series WHERE employee_id=$1', [employeeId])
+    for (const row of series.rows) await deleteFixtureSeries(pool, row.id)
     await pool.query('DELETE FROM domain_audit WHERE actor_id=$1', [employeeId])
     await pool.query('DELETE FROM domain_commands WHERE actor_id=$1', [employeeId])
     await pool.query('DELETE FROM bookings WHERE room_id = ANY($1::text[])', [fixtureRooms])
@@ -1451,4 +1454,134 @@ test('idle preview cleanup skips locked and active rows and drains expired refer
     const { rows: [rights] } = await pool.query("SELECT has_function_privilege($1,'public.purge_series_previews()','EXECUTE') AS permitted", [role])
     assert.equal(rights.permitted, role === 'room_booking_app')
   }
+})
+
+const confirmSeries = async (actor, key, previewId, excluded = []) => (await pool.query(
+  'SELECT public.confirm_booking_series($1,$2,$3,$4) AS receipt', [actor, key, previewId, excluded])).rows[0].receipt
+
+const previewSeries = async (actor, roomId) => (await pool.query(
+  "SELECT public.preview_booking_series($1,$2,'2030-01-07','2030-02-11','10:00',60,'Planning') AS preview",
+  [actor, roomId])).rows[0].preview
+
+test('series confirmation serializes identical keys and stores one summary with independent reminders', async t => {
+  const { actor, otherActor, roomId, employeeId } = await createBookingFixtures(t)
+  await bindMailbox(employeeId)
+  await savePreferences(actor, { ...defaultPreferences, reminder: true })
+  const { previewId } = await previewSeries(actor, roomId)
+  const key = randomUUID()
+  const excluded = ['2030-01-14', '2030-01-28']
+  await assert.rejects(confirmSeries(otherActor, key, previewId), /PREVIEW_NOT_FOUND/)
+  for (const invalid of [[excluded[0], excluded[0]], ['2030-01-15'], ['2030-01-07', ...excluded, '2030-01-21', '2030-02-04', '2030-02-11']]) {
+    await assert.rejects(confirmSeries(actor, key, previewId, invalid), /INVALID_BOOKING/)
+  }
+  const [receipt, replay] = await Promise.all([
+    confirmSeries(actor, key, previewId, excluded), confirmSeries(actor, key, previewId, [...excluded].reverse()),
+  ])
+  assert.deepEqual(replay, receipt)
+  assert.equal(receipt.revision, 1)
+  assert.deepEqual(receipt.excludedDates, excluded)
+  assert.deepEqual(receipt.bookings.map(b => b.originalDate), ['2030-01-07', '2030-01-21', '2030-02-04', '2030-02-11'])
+  const { rows: [group] } = await pool.query(`SELECT occurrence_count, recipient_revision,
+    (SELECT count(*)::int FROM series_occurrences WHERE series_id=$1) AS candidates,
+    (SELECT count(*)::int FROM series_confirmation_events WHERE series_id=$1) AS events
+    FROM series_confirmations WHERE series_id=$1`, [receipt.seriesId])
+  assert.equal(group.occurrence_count, 4)
+  assert.equal(group.candidates, 6)
+  assert.equal(group.events, 4)
+  assert.notEqual(group.recipient_revision, null)
+  const jobs = await pool.query('SELECT channel FROM booking_email_jobs WHERE employee_id=$1', [employeeId])
+  assert.deepEqual(jobs.rows.map(row => row.channel), Array(4).fill('reminder'))
+  assert.equal((await pool.query('SELECT n.id FROM notifications n JOIN bookings b ON b.id=n.booking_id WHERE b.employee_id=$1', [employeeId])).rowCount, 0)
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query("SET LOCAL datestyle='SQL, DMY'")
+    const replayed = await client.query('SELECT public.confirm_booking_series($1,$2,$3,$4) AS receipt', [actor, key, previewId, excluded])
+    assert.deepEqual(replayed.rows[0].receipt, receipt)
+  } finally {
+    await client.query('ROLLBACK')
+    client.release()
+  }
+  await assert.rejects(confirmSeries(actor, key, previewId), /IDEMPOTENCY_CONFLICT/)
+  await assert.rejects(confirmSeries(actor, randomUUID(), previewId), /PREVIEW_EXPIRED/)
+  await pool.query("UPDATE expired_series_previews SET expires_at=clock_timestamp()-interval '25 hours' WHERE id=$1", [previewId])
+  await pool.query('SELECT public.purge_series_previews()')
+  assert.deepEqual(await confirmSeries(actor, key, previewId, excluded), receipt)
+  await assert.rejects(confirmSeries(actor, randomUUID(), previewId), /PREVIEW_NOT_FOUND/)
+})
+
+for (const [change, reason] of [
+  ['booking', 'occupied'], ['closure', 'closed'], ['deactivation', 'inactive'],
+]) test('series confirmation rolls back all effects after concurrent ' + change, async t => {
+  const { actor, roomId, otherEmployeeId } = await createBookingFixtures(t)
+  const { previewId } = await previewSeries(actor, roomId)
+  const writer = await pool.connect()
+  const reader = await pool.connect()
+  let pending
+  const key = randomUUID()
+  try {
+    await writer.query('BEGIN')
+    await writer.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [roomId])
+    if (change === 'booking') {
+      await writer.query(`INSERT INTO bookings(room_id,employee_id,starts_at,ends_at)
+        VALUES ($1,$2,'2030-02-04T10:00:00-04:00','2030-02-04T11:00:00-04:00')`, [roomId, otherEmployeeId])
+    } else if (change === 'closure') {
+      await writer.query(`INSERT INTO room_closures(room_id,date,start_minute,end_minute,kind,reason)
+        VALUES ($1,'2030-02-04',600,660,'maintenance','Private')`, [roomId])
+      await writer.query('UPDATE rooms SET version=version+1 WHERE id=$1', [roomId])
+    } else {
+      await writer.query('UPDATE rooms SET active=false,version=version+1 WHERE id=$1', [roomId])
+    }
+    pending = reader.query("SELECT public.confirm_booking_series($1,$2,$3,'{}')", [actor, key, previewId])
+    await waitForBlockingTransaction(writer, reader.processID)
+    await writer.query('COMMIT')
+    await assert.rejects(pending, error => {
+      assert.equal(error.message, 'PREVIEW_CHANGED')
+      const changes = JSON.parse(error.detail)
+      assert.ok(changes.some(item => item.date === '2030-02-04' && item.reason === reason))
+      if (change === 'deactivation') assert.equal(changes.length, 6)
+      return true
+    })
+  } finally {
+    await writer.query('ROLLBACK')
+    await Promise.allSettled([pending])
+    writer.release()
+    reader.release()
+  }
+  for (const table of ['bookings', 'booking_series', 'series_occurrences', 'booking_email_jobs']) {
+    assert.equal((await pool.query('SELECT 1 FROM ' + table + ' WHERE employee_id=$1', [actor.employeeId])).rowCount, 0)
+  }
+  assert.equal((await pool.query('SELECT 1 FROM domain_commands WHERE operation_id=$1', [key])).rowCount, 0)
+  if (change === 'deactivation') return
+  const fresh = await previewSeries(actor, roomId)
+  await assert.rejects(confirmSeries(actor, key, fresh.previewId), /INVALID_BOOKING/)
+  await pool.query('UPDATE rooms SET active=false, version=version+1 WHERE id=$1', [roomId])
+  await assert.rejects(confirmSeries(actor, key, fresh.previewId, ['2030-02-04']), /PREVIEW_CHANGED/)
+})
+
+test('a failure on the final member rolls back the entire confirmation and permits retry', async t => {
+  const { actor, roomId, employeeId } = await createBookingFixtures(t)
+  const { previewId } = await previewSeries(actor, roomId)
+  const key = randomUUID()
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query(`CREATE FUNCTION pg_temp.reject_last_member() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'last member failure'; END $$`)
+    await client.query(`CREATE TRIGGER reject_last_member BEFORE INSERT ON public.bookings FOR EACH ROW
+      WHEN (NEW.starts_at='2030-02-11T10:00:00-04:00') EXECUTE FUNCTION pg_temp.reject_last_member()`)
+    await client.query('SAVEPOINT before_confirmation')
+    await assert.rejects(client.query("SELECT public.confirm_booking_series($1,$2,$3,'{}')",
+      [actor, key, previewId]), /last member failure/)
+    await client.query('ROLLBACK TO SAVEPOINT before_confirmation')
+    for (const table of ['booking_series', 'series_occurrences', 'bookings', 'booking_email_jobs']) {
+      assert.equal((await client.query('SELECT 1 FROM ' + table + ' WHERE employee_id=$1', [employeeId])).rowCount, 0)
+    }
+    assert.equal((await client.query('SELECT 1 FROM domain_commands WHERE operation_id=$1', [key])).rowCount, 0)
+    assert.equal((await client.query('SELECT 1 FROM series_previews WHERE id=$1', [previewId])).rowCount, 1)
+  } finally {
+    await client.query('ROLLBACK')
+    client.release()
+  }
+  assert.equal((await confirmSeries(actor, key, previewId)).bookings.length, 6)
 })

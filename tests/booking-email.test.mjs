@@ -146,3 +146,13 @@ test('weekly preview cleanup retries a failed startup, drains backlog and waits 
   await repository.onApplicationShutdown()
   assert.deepEqual(events.slice(-3), ['purge', 'release', 'end'])
 })
+
+test('series confirmation requires explicit unique calendar exclusions and an opaque preview ID', async () => {
+  const { parseSeriesConfirmation } = await import('../apps/api/dist/bookings/booking.js')
+  const input = { previewId: randomUUID(), excludedDates: [] }
+  assert.deepEqual(parseSeriesConfirmation(input), input)
+  for (const change of [
+    { previewId: 'bad' }, { excludedDates: undefined }, { excludedDates: ['2030-02-30'] },
+    { excludedDates: ['2030-01-07', '2030-01-07'] }, { excludedDates: [null] }, { owner: randomUUID() },
+  ]) assert.throws(() => parseSeriesConfirmation({ ...input, ...change }), { status: 400 })
+})

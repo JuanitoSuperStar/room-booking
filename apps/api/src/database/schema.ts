@@ -178,6 +178,7 @@ export const bookings = pgTable(
       'bookings_valid_duration',
       sql`${table.endsAt} - ${table.startsAt} IN (INTERVAL '30 minutes', INTERVAL '60 minutes', INTERVAL '90 minutes')`,
     ),
+    unique('bookings_id_owner_unique').on(table.id, table.employeeId),
     check('bookings_version_positive', sql`${table.version} > 0`),
   ],
 )
@@ -208,6 +209,48 @@ export const bookingEvents = pgTable('booking_events', {
   check('booking_events_type_valid', sql`${table.type} IN ('BOOKING_CONFIRMED','BOOKING_CANCELED','BOOKING_RESCHEDULED')`),
   check('booking_events_actor_valid', sql`${table.actorKind} IN ('legacy','employee','administrator')`),
 ])
+
+export const expiredSeriesPreviews = pgTable('expired_series_previews', {
+  id: uuid('id').primaryKey(),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, table => [index('expired_series_preview_expiry').on(table.expiresAt)])
+
+export const bookingSeries = pgTable('booking_series', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id),
+  pattern: jsonb('pattern').notNull(),
+  roomName: text('room_name').notNull(),
+  revision: integer('revision').notNull().default(1),
+}, table => [unique().on(table.id, table.employeeId), check('booking_series_revision_check', sql`${table.revision}>0`)])
+
+export const seriesOccurrences = pgTable('series_occurrences', {
+  seriesId: uuid('series_id').notNull(),
+  employeeId: uuid('employee_id').notNull(),
+  originalStart: timestamp('original_start', { withTimezone: true }).notNull(),
+  bookingId: uuid('booking_id').unique(),
+}, table => [
+  primaryKey({ columns: [table.seriesId, table.originalStart] }),
+  foreignKey({ columns: [table.seriesId, table.employeeId], foreignColumns: [bookingSeries.id, bookingSeries.employeeId] }),
+  // The handwritten migration defers this check until commit so the notification trigger sees membership.
+  foreignKey({ columns: [table.bookingId, table.employeeId], foreignColumns: [bookings.id, bookings.employeeId] }),
+])
+
+export const seriesConfirmations = pgTable('series_confirmations', {
+  seriesId: uuid('series_id').primaryKey().references(() => bookingSeries.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  readAt: timestamp('read_at', { withTimezone: true }),
+  recipientRevision: integer('recipient_revision'),
+  dates: date('dates').array().notNull(),
+  occurrenceCount: integer('occurrence_count').notNull(),
+}, table => [check('series_confirmations_occurrence_count_check',
+  sql`${table.occurrenceCount} BETWEEN 1 AND 12 AND ${table.occurrenceCount}=cardinality(${table.dates})`)])
+
+export const seriesConfirmationEvents = pgTable('series_confirmation_events', {
+  seriesId: uuid('series_id').notNull().references(() => seriesConfirmations.seriesId),
+  eventId: uuid('event_id').primaryKey().references(() => bookingEvents.id),
+  eventVersion: integer('event_version').notNull(),
+}, table => [check('series_confirmation_events_event_version_check', sql`${table.eventVersion}=1`)])
 
 export const notifications = pgTable(
   'notifications',

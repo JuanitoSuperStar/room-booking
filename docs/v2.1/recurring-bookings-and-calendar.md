@@ -63,6 +63,12 @@ Authenticate and check the operation receipt before evaluating preview expiry. S
 
 Under the same room lock as [schedule changes](../api/room-schedules.md), check expiry, room version, active status, database time, effective windows and overlaps for every chosen interval. Retain the database overlap constraint. Commit the series, all bookings, history events, notification intent and receipt together. A failed check or constraint rolls back everything. Return 409 `PREVIEW_CHANGED` with affected dates and current reasons, or `PREVIEW_EXPIRED` for expiry. If another employee takes February 4, the request creates zero bookings. Require a fresh preview and explicit confirmation.
 
+### Confirmation rollout
+
+The confirmation endpoint defaults to 503. Use `BOOKING_SERIES_ENABLED=true` only in isolated verification until grouped inbox and delivery readers, ordering, and series lifecycle operations are ready. Preview remains available. Apply migration 0020 and refresh runtime grants before verification. The group record stores the original confirmation time, dates, count, linked event versions and eligible recipient revision. Individual reminders still use the existing delivery queue.
+
+Expired and consumed previews retain only an opaque ID, owner and expiration for up to 24 hours after expiry. During that window the owner receives `PREVIEW_EXPIRED` for a new operation. Unknown, foreign and older references return the same 404. Scheduled cleanup removes obsolete markers. Successful receipts remain replayable independently of preview retention.
+
 ## Exceptions and cancellation
 
 Use the existing individual move and [cancellation](../api/manage-bookings.md) endpoints. Keep the booking ID, original start and series membership. A move can change room, time or duration. An administrator can cancel an individual upcoming booking under existing permissions. Each successful mutation increments the series revision once. A schedule change retains confirmed bookings under V2 rules.
