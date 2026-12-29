@@ -433,3 +433,104 @@ test('report access is optional for administrators and rejected on employee prof
   assert.throws(() => readWorkspaceIdentity({ ...granted, permissions: [...granted.permissions, 'reports:read'] }))
   assert.throws(() => readWorkspaceIdentity({ ...granted, permissions: granted.permissions.slice(1) }))
 })
+
+test('room reports require dedicated permission and clear displayed values on revocation', async context => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+  context.after(() => { Reflect.deleteProperty(document, 'visibilityState') })
+  let identity = administrator
+  const requests: string[] = []
+  mockApi({ identity: () => identity, requests })
+  const fallback = globalThis.fetch
+  let expired = false
+  let lifetime = 300000
+  let delayed: Promise<void> | undefined
+  let exportSignal: AbortSignal | undefined
+  let fileName = ''
+  const click = dom.window.HTMLAnchorElement.prototype.click
+  const createUrl = URL.createObjectURL
+  context.after(() => {
+    dom.window.HTMLAnchorElement.prototype.click = click
+    URL.createObjectURL = createUrl
+  })
+  dom.window.HTMLAnchorElement.prototype.click = function () { fileName = this.download }
+  URL.createObjectURL = () => 'blob:fixture'
+  const metrics = { openMinutes: 480, reservedMinutes: 360, retainedMinutes: 30, utilization: 0.75 }
+  const bucket = { ...metrics, missing: [] }
+  const summary = { elapsed: bucket, future: { ...bucket, reservedMinutes: 0, retainedMinutes: 0, utilization: 0 }, cancellations: 1 }
+  const breakdown = { elapsed: { ...metrics, incomplete: false }, future: { ...metrics, incomplete: false }, cancellations: 1 }
+  const reportId = '5d1afa90-a529-48c0-96ab-92816b5eb0bc'
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(String(input), 'http://localhost:5173')
+    if (url.pathname === '/api/admin/reports/utilization') {
+      requests.push(url.pathname + url.search)
+      return Response.json({
+        from: url.searchParams.get('from'), to: url.searchParams.get('to'), scope: 'all',
+        observedAt: '2030-01-07T17:00:00.000001Z', expiresAt: new Date(Date.now() + lifetime).toISOString(), reportId,
+        rooms: [{ id: 'room-andes', name: 'Renamed room', ...summary }], total: summary,
+        weekdays: Array.from({ length: 7 }, (_, index) => ({ weekday: index + 1, ...breakdown })),
+        hours: Array.from({ length: 24 }, (_, hour) => ({ hour, ...breakdown })),
+      })
+    }
+    if (url.pathname === '/api/admin/reports/utilization.csv') {
+      requests.push(url.pathname + url.search)
+      exportSignal = options?.signal ?? undefined
+      await delayed
+      return expired ? new Response(null, { status: 410 }) : new Response('room,minutes', { headers: { 'Content-Type': 'text/csv' } })
+    }
+    return fallback(input, options)
+  }
+  render(<MemoryRouter initialEntries={['/admin/reports']}><App /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Access denied' })
+  assert.ok(!requests.some(path => path.includes('/admin/reports')))
+  identity = { ...administrator, permissions: [...administrator.permissions, 'reports:read'] }
+  fireEvent.focus(window)
+  await screen.findByRole('heading', { name: 'Room utilization' })
+  fireEvent.click(screen.getByRole('button', { name: 'Administrator account' }))
+  assert.equal(screen.getByRole('link', { name: 'Room reports' }).getAttribute('href'), '/admin/reports')
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Run report' }))
+  await screen.findByRole('heading', { name: 'Renamed room · room-andes' })
+  const observed = screen.getByText('7 Jan 2030, 13:00:00')
+  assert.equal(observed.getAttribute('datetime'), '2030-01-07T17:00:00.000001Z')
+  assert.equal(observed.getAttribute('title'), '2030-01-07T17:00:00.000001Z')
+  assert.ok(observed.parentElement?.textContent?.includes('Bolivia time'))
+  assert.equal(screen.getAllByText('75.00%').length, 2)
+  assert.equal(screen.getAllByText('30.00').length, 2)
+  fireEvent.change(screen.getByLabelText('Breakdown'), { target: { value: 'weekdays' } })
+  assert.ok(screen.getByRole('heading', { name: 'Monday' }))
+  fireEvent.change(screen.getByLabelText('Breakdown'), { target: { value: 'hours' } })
+  assert.ok(screen.getByRole('heading', { name: '08:00' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }))
+  await waitFor(() => assert.equal(fileName, 'room-utilization.csv'))
+  assert.equal(requests.filter(path => path.startsWith('/api/admin/reports/utilization?')).length, 1)
+  expired = true
+  fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }))
+  await screen.findByText(/This report expired/)
+  assert.ok(requests.includes('/api/admin/reports/utilization.csv?reportId=' + reportId))
+  assert.equal(screen.queryByRole('button', { name: 'Download CSV' }), null)
+  fireEvent.click(screen.getByRole('button', { name: 'Run report' }))
+  await screen.findByRole('heading', { name: 'Renamed room · room-andes' })
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2020-01-01' } })
+  assert.equal(screen.queryByRole('button', { name: 'Download CSV' }), null)
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: officeDate() } })
+  lifetime = 300
+  expired = false
+  fileName = ''
+  let finish!: () => void
+  delayed = new Promise<void>(resolve => { finish = resolve })
+  fireEvent.click(screen.getByRole('button', { name: 'Run report' }))
+  await screen.findByRole('heading', { name: 'Renamed room · room-andes' })
+  fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }))
+  await screen.findByText(/This report expired/)
+  assert.equal(exportSignal?.aborted, true)
+  await act(async () => { finish(); await delayed })
+  assert.equal(fileName, '')
+  lifetime = 300000
+  fireEvent.click(screen.getByRole('button', { name: 'Run report' }))
+  await screen.findByRole('heading', { name: 'Renamed room · room-andes' })
+  identity = administrator
+  fireEvent.focus(window)
+  await screen.findByRole('heading', { name: 'Access denied' })
+  assert.equal(screen.queryByText('75.00%'), null)
+  assert.equal(screen.queryByRole('button', { name: 'Download CSV' }), null)
+})

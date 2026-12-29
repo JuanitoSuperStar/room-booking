@@ -243,16 +243,33 @@ test('reporting requires a current explicit administrator grant and returns aggr
   const user = await disposableUser(t, ['employee', 'administrator'])
   const admin = browser(), employee = browser()
   const profile = await signInAdministrator(admin, user.username, user.password, 'Report fixture')
-  await signIn(employee, ...accounts[0])
+  const employeeId = await signIn(employee, ...accounts[0])
   const db = new pg.Client({
     host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
     user: 'room_booking', password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
   })
   await db.connect()
-  t.after(() => db.end())
+  const roomId = 'test-' + randomUUID()
+  t.after(async () => {
+    try {
+      await db.query('DELETE FROM bookings WHERE room_id=$1', [roomId])
+      await deleteFixtureRooms(db, [roomId])
+    } finally { await db.end() }
+  })
+  await db.query("INSERT INTO rooms(id,name) VALUES ($1,'Original label')", [roomId])
+  await db.query(`INSERT INTO room_closures(room_id,date,start_minute,end_minute,kind,reason)
+    VALUES ($1,'2030-01-07',720,840,'maintenance','Private closure reason')`, [roomId])
+  await db.query("UPDATE rooms SET name='Renamed room',version=version+1 WHERE id=$1", [roomId])
+  const reserve = async (start, end) => {
+    const { rows: [booking] } = await db.query(`INSERT INTO bookings(room_id,employee_id,starts_at,ends_at,title)
+      VALUES ($1,$2,$3,$4,'Private report fixture') RETURNING id`, [roomId, employeeId,
+      '2030-01-07T' + start + ':00-04:00', '2030-01-07T' + end + ':00-04:00'])
+    return booking.id
+  }
+  const bookingId = await reserve('08:00', '09:00')
   const { rows: [actor] } = await db.query('SELECT access_generation FROM employees WHERE id=$1', [profile.employeeId])
   const grant = enabled => db.query('CALL public.set_report_access($1,$2,$3)', [profile.employeeId, actor.access_generation, enabled])
-  const url = origin + '/api/admin/reports/utilization?from=2030-01-07&to=2030-01-07&roomId=room-andes'
+  const url = origin + '/api/admin/reports/utilization?from=2030-01-07&to=2030-01-07&roomId=' + roomId
   async function check(client, status, path = url) {
     const response = await client.visit(path)
     assert.equal(response.status, status, path)
@@ -268,16 +285,41 @@ test('reporting requires a current explicit administrator grant and returns aggr
   assert.deepEqual(await (await admin.visit(adminAccess)).json(), expected)
   await check(employee, 403)
   const report = await check(admin, 200)
-  assert.deepEqual(Object.keys(report).sort(), ['from', 'observedAt', 'rooms', 'to', 'total'])
+  assert.deepEqual(Object.keys(report).sort(), ['expiresAt', 'from', 'hours', 'observedAt', 'reportId', 'rooms', 'scope', 'to', 'total', 'weekdays'])
   assert.equal(report.rooms.length, 1)
-  assert.equal(report.rooms[0].id, 'room-andes')
+  assert.equal(report.rooms[0].id, roomId)
+  assert.equal(report.rooms[0].name, 'Renamed room')
+  assert.deepEqual(report.total.future, { openMinutes: 480, reservedMinutes: 60, retainedMinutes: 0, utilization: 0.125, missing: [] })
+  await reserve('09:00', '10:00')
+  assert.equal((await check(admin, 200)).total.future.reservedMinutes, 120)
   assert.deepEqual(Object.keys(report.rooms[0]).sort(), ['cancellations', 'elapsed', 'future', 'id', 'name'])
   for (const bucket of [report.total.elapsed, report.total.future, report.rooms[0].elapsed, report.rooms[0].future]) {
     assert.deepEqual(Object.keys(bucket).sort(), ['missing', 'openMinutes', 'reservedMinutes', 'retainedMinutes', 'utilization'])
   }
-  await check(admin, 400, url + '&roomId=room-andes')
+  const csvUrl = origin + '/api/admin/reports/utilization.csv?reportId=' + report.reportId
+  const csv = await admin.visit(csvUrl)
+  assert.equal(csv.status, 200)
+  assert.equal(csv.headers.get('cache-control'), 'no-store')
+  assert.match(csv.headers.get('content-type'), /^text\/csv/)
+  assert.match(csv.headers.get('content-disposition'), /^attachment;/)
+  const contents = await csv.text()
+  assert.ok(contents.includes(report.observedAt))
+  assert.ok(contents.includes(report.rooms[0].name))
+  assert.ok(contents.includes('"480.00","60.00","0.00","12.50"'))
+  assert.ok(!contents.includes('"480.00","120.00"'))
+  for (const privateValue of [profile.employeeId, employeeId, bookingId, 'Private report fixture', 'Private closure reason', 'Original label']) {
+    assert.ok(!contents.includes(privateValue))
+    assert.ok(!JSON.stringify(report).includes(privateValue))
+  }
+  const unknown = csvUrl.replace(report.reportId, randomUUID())
+  await check(admin, 410, unknown)
+  await check(employee, 403, unknown)
+  await check(browser(), 401, csvUrl)
+  await check(admin, 400, url + '&roomId=' + roomId)
   await check(admin, 400, url + '&roomId=unknown-room')
   await grant(false)
+  await check(admin, 403, csvUrl)
+  await check(admin, 403, unknown)
   await check(admin, 403)
   assert.deepEqual(await (await me(admin)).json(), profile)
   await signOut(admin)

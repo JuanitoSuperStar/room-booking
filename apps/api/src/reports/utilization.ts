@@ -147,12 +147,40 @@ function combine(values: ReturnType<typeof bucket>[]) {
   return present(total)
 }
 
-function calculateRoom(boundary: typeof resolveBoundary, capture: Capture, room: Room, range: Interval, observed: bigint) {
+function breakdown(size: number) {
+  return Array.from({ length: size }, () => ({ elapsed: bucket(), future: bucket(), cancellations: 0 }))
+}
+
+function splitByHour(boundary: typeof resolveBoundary, period: Interval, visit: (slice: Interval, weekday: number, hour: number) => void) {
+  const time = Math.floor(Number(period.start) / 1000)
+  const local = time + offset(time)
+  for (let midnight = Math.floor(local / dayMs) * dayMs; boundary(midnight) < period.end; midnight += dayMs) {
+    const weekday = new Date(midnight).getUTCDay() || 7
+    for (let hour = 0; hour < 24; hour++) {
+      const civil = midnight + hour * 3_600_000
+      const slice = intersect(period, { start: boundary(civil), end: boundary(civil + 3_600_000) })
+      if (duration(slice)) visit(slice, weekday, hour)
+    }
+  }
+}
+
+function calculateRoom(boundary: typeof resolveBoundary, capture: Capture, room: Room, range: Interval, observed: bigint,
+  weekdays: ReturnType<typeof breakdown>, hours: ReturnType<typeof breakdown>) {
   const elapsed = bucket()
   const future = bucket()
   const start = room.createdAt ? intersect(range, { start: instant(room.createdAt), end: range.end }).start : range.start
   const bookings = capture.bookings.filter(b => b.room_id === room.id)
-  const cancellations = bookings.filter(b => b.canceled && instant(b.starts_at) >= start && instant(b.starts_at) < range.end).length
+  let cancellations = 0
+  for (const booking of bookings) {
+    if (!booking.canceled) continue
+    const scheduled = instant(booking.starts_at)
+    if (scheduled < start || scheduled >= range.end) continue
+    cancellations++
+    const time = Math.floor(Number(scheduled) / 1000)
+    const local = new Date(time + offset(time))
+    weekdays[(local.getUTCDay() || 7) - 1].cancellations++
+    hours[local.getUTCHours()].cancellations++
+  }
   const active = bookings.filter(b => !b.canceled).map(b => ({ start: instant(b.starts_at), end: instant(b.ends_at) }))
   const policies = new Map<string, Policy[]>()
   for (const policy of capture.policies) {
@@ -168,6 +196,12 @@ function calculateRoom(boundary: typeof resolveBoundary, capture: Capture, room:
     const split = observed < end ? observed : end
     if (cursor < split) elapsed.missing.push({ start: cursor, end: split })
     if (end > observed) future.missing.push({ start: cursor > observed ? cursor : observed, end })
+    splitByHour(boundary, { start: cursor, end }, (slice, weekday, hour) => {
+      for (const group of [weekdays[weekday - 1], hours[hour]]) {
+        if (slice.start < observed && !group.elapsed.missing.length) group.elapsed.missing.push(slice)
+        if (slice.end > observed && !group.future.missing.length) group.future.missing.push(slice)
+      }
+    })
     cursor = end
   }
 
@@ -193,8 +227,18 @@ function calculateRoom(boundary: typeof resolveBoundary, capture: Capture, room:
         const slice = intersect(period, { start: boundary(midnight), end: boundary(midnight + dayMs) })
         const windows = openings(boundary, policy, slice, midnight, calendar.toISOString().slice(0, 10), calendar.getUTCDay() || 7)
         const relevant = overlapping(active, slice)
-        measure(elapsed, { start: slice.start, end: observed < slice.end ? observed : slice.end }, windows, relevant)
-        measure(future, { start: observed > slice.start ? observed : slice.start, end: slice.end }, windows, relevant)
+        const past = { start: slice.start, end: observed < slice.end ? observed : slice.end }
+        const upcoming = { start: observed > slice.start ? observed : slice.start, end: slice.end }
+        const weekday = weekdays[(calendar.getUTCDay() || 7) - 1]
+        measure(elapsed, past, windows, relevant)
+        measure(future, upcoming, windows, relevant)
+        measure(weekday.elapsed, past, windows, relevant)
+        measure(weekday.future, upcoming, windows, relevant)
+        if (!windows.length && !relevant.length) continue
+        splitByHour(boundary, slice, (interval, _, hour) => {
+          measure(hours[hour].elapsed, intersect(interval, past), windows, relevant)
+          measure(hours[hour].future, intersect(interval, upcoming), windows, relevant)
+        })
       }
       cursor = period.end
     }
@@ -214,12 +258,23 @@ export function calculateUtilization(capture: Capture, metadata: Room[], from: s
   }
   const range = { start: boundary(Date.parse(from)), end: boundary(Date.parse(to) + dayMs) }
   const observed = instant(capture.observedAt)
+  const weekdays = breakdown(7)
+  const hours = breakdown(24)
   const rooms = capture.rooms.map(id => {
     const room = metadata.find(item => item.id === id)
     if (!room) throw new Error('Missing room metadata')
-    return calculateRoom(boundary, capture, room, range, observed)
+    return calculateRoom(boundary, capture, room, range, observed, weekdays, hours)
   })
+  function summarize(group: ReturnType<typeof breakdown>[number]) {
+    function metrics(value: ReturnType<typeof bucket>) {
+      const { missing, ...result } = present(value)
+      return { ...result, incomplete: missing.length > 0 }
+    }
+    return { elapsed: metrics(group.elapsed), future: metrics(group.future), cancellations: group.cancellations }
+  }
   return {
+    weekdays: weekdays.map((group, index) => ({ weekday: index + 1, ...summarize(group) })),
+    hours: hours.map((group, hour) => ({ hour, ...summarize(group) })),
     from, to, observedAt: capture.observedAt,
     rooms: rooms.map(room => ({ ...room, elapsed: present(room.elapsed), future: present(room.future) })),
     total: {

@@ -9,7 +9,7 @@ function safePath(value: string | null) {
         if (/^\/admin\/users\/*$/i.test(url.pathname)) return '/admin/users'
         if (/^\/admin\/rooms\/*$/i.test(url.pathname)) return '/admin/rooms'
         if (/^\/admin\/rooms\/[a-zA-Z0-9._-]{1,200}\/schedule$/i.test(url.pathname)) return url.pathname
-        if (['/admin/bookings', '/admin/audit'].includes(url.pathname)) return url.pathname
+        if (['/admin/bookings', '/admin/audit', '/admin/reports'].includes(url.pathname)) return url.pathname
         if (['/dashboard', '/availability', '/bookings', '/notifications'].includes(url.pathname)) return url.pathname + url.search
       }
     } catch {

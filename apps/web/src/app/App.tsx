@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 import { AdminUsers } from '../features/admin/AdminUsers'
 import { AdminOperations } from '../features/admin/AdminOperations'
+import { RoomReports } from '../features/reports/RoomReports'
 import { AdminRooms } from '../features/rooms-admin/AdminRooms'
 import { RoomAvailability, type AvailabilityMemory } from '../features/availability/RoomAvailability'
 import { Dashboard } from '../features/dashboard/Dashboard'
@@ -12,7 +13,7 @@ import { ScheduleRefreshContext } from '../shared/useScheduleRefresh'
 import { ToastProvider } from '../shared/ui/Toast'
 import { Brand, WorkspaceFooter, WorkspaceShell, type ApiStatus } from './WorkspaceShell'
 import { clearReturnPath, readReturnPath, rememberReturnPath } from './returnPath'
-import { isAdministrator, readWorkspaceIdentity, workspaceIdentityKey, type WorkspaceIdentity } from './session'
+import { canReadReports, isAdministrator, readWorkspaceIdentity, workspaceIdentityKey, type WorkspaceIdentity } from './session'
 
 type Session =
   | { status: 'loading' | 'signed-out' | 'unavailable' }
@@ -47,6 +48,11 @@ function ProtectedWorkspace({ identity, status, checkingSession, appearance, onA
         <Route path="/availability" element={<RoomAvailability memory={availability} onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/notifications" element={<Notifications onSessionExpired={onSessionExpired} />} />
         <Route path="/admin/bookings" element={<></>} />
+        <Route path="/admin/reports" element={canReadReports(identity)
+          ? <RoomReports active={!checkingSession} onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />
+          : <main><div className="dashboard-body"><section className="admin-access-panel">
+            <h1>Access denied</h1><p>Reporting permission is required.</p>
+          </section></div></main>} />
         <Route path="/admin/audit" element={<></>} />
         <Route path="/admin/users" element={<></>} />
         <Route path="/admin/rooms/:roomId/schedule" element={<></>} />
