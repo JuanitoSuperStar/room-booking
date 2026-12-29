@@ -15,16 +15,20 @@ function NotificationRow({ item, busy, onRead }: {
   busy: boolean
   onRead: () => void
 }) {
-  const Icon = item.type === 'BOOKING_CONFIRMED' ? CalendarCheck : item.type === 'BOOKING_RESCHEDULED' ? CalendarClock : CalendarX
+  const Icon = item.type === 'BOOKING_CONFIRMED' || item.type === 'SERIES_CONFIRMED' ? CalendarCheck : item.type === 'BOOKING_RESCHEDULED' ? CalendarClock : CalendarX
   const title = notificationTitle(item)
-  const details = `${item.roomName} · ${bookingDateLabel(item.date)} · ${item.startTime}–${item.endTime}`
+  const previous = item.type === 'SERIES_CONFIRMED' ? undefined : item.previous
+  const dates = item.type === 'SERIES_CONFIRMED'
+    ? `${item.count} bookings · ${item.dates.map(bookingDateLabel).join(', ')}`
+    : bookingDateLabel(item.date)
+  const details = `${item.roomName} · ${dates} · ${item.startTime}–${item.endTime}`
   return (
     <li className="notification-row" data-unread={item.readAt === null}>
       <span className="notification-icon" data-type={item.type}><Icon aria-hidden="true" /></span>
       <div className="notification-copy">
         <h3>{title}</h3>
-        {item.previous && <p>Previous · {item.previous.roomName} · {bookingDateLabel(item.previous.date)} · {item.previous.startTime}–{item.previous.endTime}</p>}
-        <p>{item.previous && 'New · '}{details}</p>
+        {previous && <p>Previous · {previous.roomName} · {bookingDateLabel(previous.date)} · {previous.startTime}–{previous.endTime}</p>}
+        <p>{previous && 'New · '}{details}</p>
         <div className="notification-meta">
           <span className="notification-state">{item.readAt === null ? 'Unread' : 'Read'}</span>
           <time dateTime={item.createdAt}>{eventDate.format(new Date(item.createdAt))}</time>

@@ -392,3 +392,18 @@ test('timed-out writes and recovery reads keep the draft and allow retry or clos
   fireEvent.click(panel.getByRole('button', { name: 'Cancel' }))
   assert.equal(document.activeElement, open)
 })
+
+test('one series summary presents selected dates and marks the group read', async () => {
+  const id = '7f67f1fc-77ea-414f-abad-31c0820cfddb'
+  const state = mockApi({ initial: [{
+    id, seriesId: id, type: 'SERIES_CONFIRMED', count: 2, dates: ['2030-01-07', '2030-01-21'],
+    roomName: 'Andes', startTime: '10:00', endTime: '11:00', createdAt: confirmation.createdAt, readAt: null,
+  }] })
+  show()
+  await screen.findByRole('heading', { name: 'Booking series confirmed' })
+  const row = within(await screen.findByRole('list')).getByRole('listitem')
+  assert.match(row.textContent!, /Andes.*2 bookings.*January 7, 2030.*January 21, 2030.*10:00–11:00/)
+  fireEvent.click(within(row).getByRole('button', { name: /Mark as read/ }))
+  await within(row).findByText('Read')
+  assert.deepEqual(state.patches, ['/api/notifications/' + id + '/read'])
+})

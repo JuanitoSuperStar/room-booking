@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
-import { deleteFixtureRooms } from './room-fixtures.mjs'
+import { deleteFixtureRooms, deleteFixtureSeries } from './room-fixtures.mjs'
 import { Pool } from 'pg'
 import { request, browser, redirect, signIn, signInAdministrator, startLogin, submit, assertProfile,
   origin, keycloak, issuer } from './directory-browser.mjs'
@@ -123,6 +123,9 @@ async function fixtureOwner(t) {
         await db.query(`DELETE FROM management_audit WHERE actor_id = ANY($1::uuid[]) OR target_id = ANY($1::uuid[])`, [ids])
         await db.query(`DELETE FROM management_operations WHERE actor_id = ANY($1::uuid[])`, [ids])
         await db.query(`DELETE FROM app_sessions WHERE sess->>'employeeId' = ANY($1::text[])`, [ids])
+        const series = await db.query('SELECT id FROM booking_series WHERE employee_id=ANY($1::uuid[])', [ids])
+        for (const row of series.rows) await deleteFixtureSeries(db, row.id)
+        await db.query("DELETE FROM domain_commands WHERE actor_id=ANY($1::uuid[]) AND action='series.confirm'", [ids])
         await db.query(`DELETE FROM bookings WHERE employee_id = ANY($1::uuid[])`, [ids])
         await db.query(`DELETE FROM employees WHERE id = ANY($1::uuid[])`, [ids])
       }
@@ -805,4 +808,61 @@ test('a due reminder reaches only the opted-in owner without changing the inbox'
   assert.deepEqual(await jobs(), [{ state: 'accepted', channel: 'reminder' }])
   assert.equal((await save({ ...settings, version: 2, reminderMinutes: 60 })).status, 200)
   assert.deepEqual(await jobs(), [{ state: 'accepted', channel: 'reminder' }])
+})
+
+test('grouped confirmation reaches only the series owner once with the selected dates', { timeout: 60_000 }, async t => {
+  if (process.env.BOOKING_SERIES_ENABLED !== 'true') return t.skip('Series confirmation is disabled')
+  const fixtures = await fixtureOwner(t)
+  const owner = await fixtures.user('series-owner')
+  const other = await fixtures.user('series-other')
+  const client = browser(), stranger = browser()
+  const id = await signIn(client, owner.username, owner.password)
+  await signIn(stranger, other.username, other.password)
+  const roomId = fixtures.prefix + '-series'
+  fixtures.rooms.add(roomId)
+  await fixtures.db.query("INSERT INTO rooms(id,name) VALUES ($1,'Series test room')", [roomId])
+  const url = origin + '/api/booking-series'
+  const post = (path, body, key = randomUUID()) => client.visit(url + path, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify(body),
+  })
+  const preview = await responseJson(await post('/preview', {
+    roomId, firstDate: '2030-01-07', endDate: '2030-01-21', startTime: '10:00',
+    durationMinutes: 60, title: 'Private series title',
+  }), 200)
+  const payload = { previewId: preview.previewId, excludedDates: ['2030-01-14'] }
+  const key = randomUUID()
+  const receipt = await responseJson(await post('', payload, key), 201)
+  assert.deepEqual(await responseJson(await post('', payload, key), 201), receipt)
+  const inbox = async browser => responseJson(await browser.visit(origin + '/api/notifications'), 200)
+  const { items, unreadCount } = await inbox(client)
+  assert.equal(unreadCount, 1)
+  assert.equal(items.length, 1)
+  assert.equal(items[0].type, 'SERIES_CONFIRMED')
+  assert.deepEqual(items[0].dates, ['2030-01-07', '2030-01-21'])
+  assert.equal(items[0].count, 2)
+  assert.equal(items[0].bookingId, undefined)
+  assert.equal(items[0].title, undefined)
+  assert.deepEqual((await inbox(stranger)).items, [])
+  const mark = (browser, path) => browser.visit(origin + '/api/notifications/' + path, { method: 'PATCH', headers: { Origin: origin } })
+  assert.equal((await mark(stranger, items[0].id + '/read')).status, 404)
+  assert.equal((await mark(client, 'read-all')).status, 204)
+  assert.equal((await inbox(client)).unreadCount, 0)
+  assert.equal((await mark(client, items[0].id + '/read')).status, 204)
+  const message = await waitMessage(fixtures, owner.email)
+  assert.equal(message.Subject, 'Booking series confirmed')
+  assert.deepEqual(message.To.map(entry => entry.Address), [owner.email])
+  assert.match(message.Text, /2 bookings/)
+  assert.match(message.Text, /7 January 2030/)
+  assert.match(message.Text, /21 January 2030/)
+  assert.doesNotMatch(message.Text, /14 January 2030|Private series title/)
+  const jobs = await fixtures.db.query('SELECT channel FROM booking_email_jobs WHERE employee_id=$1', [id])
+  assert.deepEqual(jobs.rows, [{ channel: 'email' }])
+  for (const email of [owner.email, other.email]) {
+    const query = new URLSearchParams({ query: 'to:' + email })
+    const result = await responseJson(await request(`${mailpit}/api/v1/search?${query}`), 200)
+    const messages = (result.messages ?? []).filter(item => item.To.some(to => to.Address === email))
+    for (const item of messages) fixtures.messages.add(item.ID)
+    assert.equal(messages.length, email === owner.email ? 1 : 0)
+  }
 })
