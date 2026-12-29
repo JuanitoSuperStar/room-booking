@@ -101,7 +101,7 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
     const jsonOptions = {
       limit: '100kb',
       verify(req: Request, _res: Response, buffer: Buffer, encoding: string) {
-        if (!/^\/api\/(?:admin\/(?:users|operations|rooms|bookings|audit)|bookings|notifications\/preferences)(?:\/|\?|$)/i.test(req.originalUrl)) return
+        if (!/^\/api\/(?:admin\/(?:users|operations|rooms|bookings|audit)|bookings|booking-series\/preview|notifications\/preferences)(?:\/|\?|$)/i.test(req.originalUrl)) return
         try {
           if (hasRepeatedJsonFields(new TextDecoder(encoding, { fatal: true }).decode(buffer))) {
             req.roomBookingInvalidAdminInput = true
@@ -113,6 +113,14 @@ export async function createApp(quiet = false, authConfig?: AuthConfig) {
     }
     app.useBodyParser('json', jsonOptions)
     app.useBodyParser('urlencoded', { extended: true })
+    server.use('/api/booking-series/preview', (error: unknown, req: Request, _res: Response, next: NextFunction) => {
+      const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
+      if (req.method === 'POST' && typeof status === 'number' && status >= 400 && status < 500) {
+        req.roomBookingInvalidAdminInput = true
+        req.body = undefined
+        next()
+      } else next(error)
+    })
     server.use('/api/bookings', (error: unknown, req: Request, _res: Response, next: NextFunction) => {
       const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
       const read = ['GET', 'HEAD'].includes(req.method) && /^\/(?:history\/rooms|[^/]+)?\/?$/i.test(req.path)

@@ -1,8 +1,8 @@
 import { createHmac } from 'node:crypto'
 import { AUTH_CONFIG, type AuthConfig } from '../auth/auth-config'
-import { Inject, HttpException, Injectable, type OnApplicationShutdown } from '@nestjs/common'
+import { Inject, HttpException, Injectable, type OnModuleInit, type OnApplicationShutdown } from '@nestjs/common'
 import { Pool } from 'pg'
-import { withActorTransaction, type SessionActor } from '../auth/session-state'
+import { transaction, withActorTransaction, type SessionActor } from '../auth/session-state'
 import { OFFICE_TIME_ZONE } from '../rooms/availability'
 import { type Booking, type CreateBooking, type UpcomingBooking, endTime } from './booking'
 import { bookingError, type BookingErrorCode } from './booking-errors'
@@ -26,7 +26,7 @@ function domainFailure(error: unknown): BookingErrorCode | undefined {
 }
 
 @Injectable()
-export class BookingsRepository implements OnApplicationShutdown {
+export class BookingsRepository implements OnModuleInit, OnApplicationShutdown {
   private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 })
 
   private readonly rescheduleKey: Buffer
@@ -48,6 +48,16 @@ export class BookingsRepository implements OnApplicationShutdown {
         }
       }
     }
+  }
+
+  async preview(actor: SessionActor, booking: CreateBooking & { endDate: string }) {
+    return this.transaction(() => withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
+      const { rows } = await client.query<{ preview: unknown }>(
+        'SELECT public.preview_booking_series($1,$2,$3,$4,$5,$6,$7) AS preview',
+        [actor, booking.roomId, booking.date, booking.endDate, booking.startTime, booking.durationMinutes, booking.title],
+      )
+      return rows[0].preview
+    }, true))
   }
 
   async create(actor: SessionActor, booking: CreateBooking): Promise<Booking> {
@@ -115,5 +125,42 @@ export class BookingsRepository implements OnApplicationShutdown {
     }, true))
   }
 
-  async onApplicationShutdown() { await this.pool.end() }
+  private cleanupTimer?: NodeJS.Timeout
+  private cleanup?: Promise<void>
+  private stopping = false
+
+  onModuleInit() {
+    this.scheduleCleanup()
+  }
+
+  private scheduleCleanup() {
+    this.cleanup = this.purgeExpiredPreviews().finally(() => {
+      if (!this.stopping) {
+        this.cleanupTimer = setTimeout(() => this.scheduleCleanup(), 60_000)
+        this.cleanupTimer.unref()
+      }
+    })
+  }
+
+  private async purgeExpiredPreviews() {
+    try {
+      while (!this.stopping) {
+        const count = await transaction(this.pool, async client => {
+          await client.query("SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '8s'")
+          const { rows } = await client.query<{ count: number }>('SELECT public.purge_series_previews() AS count')
+          return rows[0].count
+        })
+        if (count < 100) return
+      }
+    } catch {
+      // Retry on the next scheduled pass without exposing private patterns.
+    }
+  }
+
+  async onApplicationShutdown() {
+    this.stopping = true
+    clearTimeout(this.cleanupTimer)
+    await this.cleanup
+    await this.pool.end()
+  }
 }

@@ -46,6 +46,35 @@ export function responseErrors(codes: BookingErrorCode[], description: string) {
   } } }
 }
 
+export function ApiSeriesPreview() {
+  const { date, ...fields } = requestProperties
+  return applyDecorators(
+    ApiOperation({ summary: 'Preview a weekly booking series', description: 'Up to 12 weekly dates in America/La_Paz, inclusive. No inventory is held.' }),
+    ApiHeader({ name: 'Origin', required: true }),
+    ApiBody({ schema: {
+      type: 'object', additionalProperties: false,
+      required: ['roomId', 'firstDate', 'endDate', 'startTime', 'durationMinutes'],
+      properties: { ...fields, firstDate: date, endDate: date },
+    } }),
+    ApiOkResponse({ description: 'Private preview valid for five minutes.', schema: {
+      type: 'object', required: ['previewId', 'expiresAt', 'dates'], properties: {
+        previewId: { type: 'string', format: 'uuid' },
+        expiresAt: { type: 'string', format: 'date-time' },
+        dates: { type: 'array', minItems: 1, maxItems: 12, items: {
+          type: 'object', required: ['date', 'status'], properties: {
+            date, status: { type: 'string', enum: ['available', 'closed', 'occupied'] },
+          },
+        } },
+      },
+    } }),
+    ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid weekly pattern.')),
+    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'Verified session required.')),
+    ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'Invalid origin.')),
+    ApiNotFoundResponse(responseError('ROOM_NOT_FOUND', 'Room missing or inactive.')),
+    ApiServiceUnavailableResponse(responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Unable to preview.')),
+  )
+}
+
 export function ApiCreateBooking() {
   return applyDecorators(
     ApiOperation({

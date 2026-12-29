@@ -100,3 +100,49 @@ test('SMTP refuses before acceptance or drops the final acknowledgment', { timeo
   assert.equal(await attempt(), 'uncertain', 'A socket timeout after DATA may follow acceptance')
   assert.equal(submitted, 2)
 })
+
+test('weekly previews validate inclusive dates and the booking grid before exclusions', async () => {
+  const { parseSeriesPreview } = await import('../apps/api/dist/bookings/booking.js')
+  const input = { roomId: 'room-andes', firstDate: '2030-01-07', endDate: '2030-03-31', startTime: '10:00', durationMinutes: 60 }
+  assert.equal(parseSeriesPreview(input).title, null)
+  assert.equal(parseSeriesPreview({ ...input, endDate: input.firstDate }).date, input.firstDate)
+  for (const change of [
+    { endDate: '2030-04-01' }, { endDate: '2030-01-06' }, { endDate: '2030-02-30' },
+    { firstDate: '2030-01-07T00:00:00Z' }, { date: input.firstDate }, { excludedDates: [] },
+    { startTime: '10:15' }, { durationMinutes: 45 }, { startTime: '23:30' }, { title: null },
+    { firstDate: '9999-12-31', endDate: '9999-12-31', startTime: '23:30', durationMinutes: 30 },
+  ]) assert.throws(() => parseSeriesPreview({ ...input, ...change }), { status: 400 })
+})
+
+test('weekly preview cleanup retries a failed startup, drains backlog and waits for shutdown', async t => {
+  const { BookingsRepository } = await import('../apps/api/dist/bookings/bookings.repository.js')
+  const repository = new BookingsRepository({ sessionSecret: 'fixture' })
+  const batches = [new Error('unavailable'), 100, 1]
+  const events = []
+  let tick
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    assert.equal(ms, 60_000)
+    tick = callback
+    return { unref() {} }
+  })
+  t.mock.method(repository.pool, 'connect', async () => ({
+    async query(sql) {
+      if (!sql.includes('purge_series_previews')) return
+      events.push('purge')
+      const count = batches.shift()
+      if (count instanceof Error) throw count
+      return { rows: [{ count }] }
+    },
+    release() { events.push('release') },
+  }))
+  t.mock.method(repository.pool, 'end', async () => events.push('end'))
+  repository.onModuleInit()
+  await repository.cleanup
+  assert.deepEqual(events, ['purge', 'release'])
+  tick()
+  await repository.cleanup
+  assert.deepEqual(events, ['purge', 'release', 'purge', 'release', 'purge', 'release'])
+  tick()
+  await repository.onApplicationShutdown()
+  assert.deepEqual(events.slice(-3), ['purge', 'release', 'end'])
+})

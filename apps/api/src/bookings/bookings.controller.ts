@@ -3,12 +3,12 @@ import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import type { Request, Response } from 'express'
 import { SESSION_SECURITY_SCHEME } from '../auth/auth-openapi'
 import { BookingGuard } from './booking-guard'
-import { parseBooking, parseBookingId, parseHistory, parseReschedule } from './booking'
+import { parseBooking, parseBookingId, parseHistory, parseReschedule, parseSeriesPreview } from './booking'
 import { BookingsRepository } from './bookings.repository'
 import { bookingError } from './booking-errors'
 import { bookingCalendar } from './calendar'
 import { ApiCalendar, ApiHistory, ApiReschedule } from './history-openapi'
-import { ApiCancelBooking, ApiCreateBooking, ApiListBookings } from './bookings-openapi'
+import { ApiCancelBooking, ApiCreateBooking, ApiListBookings, ApiSeriesPreview } from './bookings-openapi'
 
 @ApiTags('Bookings')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME)
@@ -74,5 +74,20 @@ export class BookingsController {
   @ApiCreateBooking()
   create(@Req() req: Request, @Body() body: unknown) {
     return this.bookings.create(req.roomBookingActor!, parseBooking(body))
+  }
+}
+
+@ApiTags('Bookings')
+@ApiCookieAuth(SESSION_SECURITY_SCHEME)
+@UseGuards(BookingGuard)
+@Controller('booking-series')
+export class BookingSeriesController {
+  constructor(private readonly bookings: BookingsRepository) {}
+
+  @Post('preview')
+  @HttpCode(200)
+  @ApiSeriesPreview()
+  preview(@Req() req: Request, @Body() body: unknown) {
+    return this.bookings.preview(req.roomBookingActor!, parseSeriesPreview(body))
   }
 }

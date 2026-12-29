@@ -52,6 +52,20 @@ export function parseBooking(body: unknown): CreateBooking {
   return { roomId, date, startTime, durationMinutes, title: title === undefined ? null : title }
 }
 
+export function parseSeriesPreview(body: unknown) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw bookingError('INVALID_BOOKING')
+  const { firstDate, endDate, ...fields } = body as Record<string, unknown>
+  if ('date' in fields || typeof endDate !== 'string') throw bookingError('INVALID_BOOKING')
+  const booking = parseBooking({ ...fields, date: firstDate })
+  const end = calendarDate(endDate)
+  const days = end ? (end.getTime() - Date.parse(booking.date)) / 86400000 : -1
+  if (days < 0 || days >= 84) throw bookingError('INVALID_BOOKING')
+  if (endDate === '9999-12-31' && days % 7 === 0 && minutes(booking.startTime) + booking.durationMinutes === 1440) {
+    throw bookingError('INVALID_BOOKING')
+  }
+  return { ...booking, endDate }
+}
+
 export function endTime(booking: CreateBooking) {
   const end = minutes(booking.startTime) + booking.durationMinutes
   return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`

@@ -1537,3 +1537,30 @@ test('email preferences are private, versioned and reject invalid replacement re
   await signOut(first)
   await signOut(second)
 })
+
+test('weekly preview requires a verified session, exact origin and JSON', async () => {
+  const client = browser()
+  const url = origin + '/api/booking-series/preview'
+  const input = { roomId: 'room-andes', firstDate: '2030-01-07', endDate: '2030-02-11', startTime: '10:00', durationMinutes: 60 }
+  const send = async (status, body = JSON.stringify(input), headers = {}) => {
+    const response = await client.visit(url, { method: 'POST', body, headers: { Origin: origin, 'Content-Type': 'application/json', ...headers } })
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return response.json()
+  }
+  await send(401)
+  await signIn(client, ...accounts[0])
+  await send(403, undefined, { Origin: 'https://wrong.example' })
+  await send(400, undefined, { 'Content-Type': 'text/plain' })
+  await send(400, '{')
+  await send(400, JSON.stringify(input).replace('{', '{"roomId":"duplicate",'))
+  await send(400, JSON.stringify({ ...input, owner: 'other' }))
+  await send(404, JSON.stringify({ ...input, roomId: 'unknown-room' }))
+  const result = await send(200)
+  assert.deepEqual(Object.keys(result).sort(), ['dates', 'expiresAt', 'previewId'])
+  assert.equal(result.dates.length, 6)
+  assert.equal(result.dates.at(-1).date, input.endDate)
+  assert.match(result.previewId, /^[0-9a-f-]{36}$/)
+  await signOut(client)
+  await send(401)
+})
