@@ -11,7 +11,7 @@
     "infra:up": "docker compose up --build --wait --wait-timeout 150 keycloak && docker compose run --rm --build --no-deps app-db-migrate && docker compose run --rm --no-deps app-db-init && docker compose run --rm --no-deps keycloak-config",
     "build": "npm run build --workspaces",
     "start": "npm run start --workspace @room-booking/api",
-    "test": "npm run build && node --test tests/foundation.test.mjs tests/booking-email.test.mjs && npm run test --workspace @room-booking/web",
+    "test": "npm run build && node --test tests/foundation.test.mjs tests/booking-email.test.mjs apps/api/test/utilization.test.mjs && npm run test --workspace @room-booking/web",
     "db:generate": "npm run db:generate --workspace @room-booking/api --",
     "db:migrate": "npm run db:migrate --workspace @room-booking/api",
     "db:seed": "npm run db:seed --workspace @room-booking/api",
