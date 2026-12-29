@@ -243,6 +243,7 @@ export const seriesConfirmations = pgTable('series_confirmations', {
   recipientRevision: integer('recipient_revision'),
   dates: date('dates').array().notNull(),
   occurrenceCount: integer('occurrence_count').notNull(),
+  emailEventId: uuid('email_event_id').unique().references(() => bookingEvents.id),
 }, table => [check('series_confirmations_occurrence_count_check',
   sql`${table.occurrenceCount} BETWEEN 1 AND 12 AND ${table.occurrenceCount}=cardinality(${table.dates})`)])
 
@@ -250,7 +251,7 @@ export const seriesConfirmationEvents = pgTable('series_confirmation_events', {
   seriesId: uuid('series_id').notNull().references(() => seriesConfirmations.seriesId),
   eventId: uuid('event_id').primaryKey().references(() => bookingEvents.id),
   eventVersion: integer('event_version').notNull(),
-}, table => [check('series_confirmation_events_event_version_check', sql`${table.eventVersion}=1`)])
+}, table => [index('series_confirmation_events_series').on(table.seriesId), check('series_confirmation_events_event_version_check', sql`${table.eventVersion}=1`)])
 
 export const notifications = pgTable(
   'notifications',

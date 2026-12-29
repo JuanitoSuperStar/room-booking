@@ -156,3 +156,13 @@ test('series confirmation requires explicit unique calendar exclusions and an op
     { excludedDates: ['2030-01-07', '2030-01-07'] }, { excludedDates: [null] }, { owner: randomUUID() },
   ]) assert.throws(() => parseSeriesConfirmation({ ...input, ...change }), { status: 400 })
 })
+
+test('grouped mail includes the count and selected office dates once', () => {
+  const { subject, text } = bookingMessage({
+    type: 'SERIES_CONFIRMED', count: 2, dates: ['2030-01-07', '2030-01-21'],
+    roomName: 'Andes', startTime: '10:00', endTime: '11:00',
+  }, origin)
+  assert.equal(subject, 'Booking series confirmed')
+  assert.equal(text, '2 bookings (Bolivia time)\nAndes, 7 January 2030, 10:00–11:00\n' +
+    'Andes, 21 January 2030, 10:00–11:00\n\nOpen your notifications\n' + origin + '/notifications')
+})

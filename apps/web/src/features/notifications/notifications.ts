@@ -2,17 +2,23 @@ import { SessionExpired } from '../availability/availability'
 
 export type Notification = {
   id: string
-  bookingId: string
-  type: 'BOOKING_CONFIRMED' | 'BOOKING_CANCELED' | 'BOOKING_RESCHEDULED'
-  canceledByAdministration?: boolean
-  previous?: { roomName: string; date: string; startTime: string; endTime: string }
   createdAt: string
   readAt: string | null
   roomName: string
-  date: string
   startTime: string
   endTime: string
-}
+} & ({
+  type: 'SERIES_CONFIRMED'
+  seriesId: string
+  dates: string[]
+  count: number
+} | {
+  type: 'BOOKING_CONFIRMED' | 'BOOKING_CANCELED' | 'BOOKING_RESCHEDULED'
+  bookingId: string
+  date: string
+  canceledByAdministration?: boolean
+  previous?: { roomName: string; date: string; startTime: string; endTime: string }
+})
 
 export type NotificationInbox = {
   items: Notification[]
@@ -20,6 +26,7 @@ export type NotificationInbox = {
 }
 
 export function notificationTitle(notification: Notification) {
+  if (notification.type === 'SERIES_CONFIRMED') return 'Booking series confirmed'
   if (notification.type === 'BOOKING_RESCHEDULED') return 'Booking rescheduled'
   if (notification.canceledByAdministration) return 'Canceled by administration'
   return notification.type === 'BOOKING_CONFIRMED' ? 'Booking confirmed' : 'Booking canceled'

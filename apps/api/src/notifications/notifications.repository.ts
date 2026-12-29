@@ -6,8 +6,8 @@ import { notificationError } from './notification-errors'
 
 type Notification = {
   id: string
-  bookingId: string
-  type: 'BOOKING_CONFIRMED' | 'BOOKING_CANCELED' | 'BOOKING_RESCHEDULED'
+  bookingId: string | null
+  type: 'SERIES_CONFIRMED' | 'BOOKING_CONFIRMED' | 'BOOKING_CANCELED' | 'BOOKING_RESCHEDULED'
   createdAt: Date
   readAt: Date | null
   snapshot: Record<string, unknown>
@@ -28,7 +28,9 @@ export class NotificationsRepository implements OnApplicationShutdown {
         FROM public.employee_notifications($1::uuid)
         ORDER BY created_at DESC, event_type ASC, id DESC
       `, [actor.employeeId])
-      const items = rows.map(({ snapshot, ...event }) => ({ ...event, ...snapshot }))
+      const items = rows.map(({ snapshot, bookingId, ...event }) => ({
+        ...event, ...(bookingId === null ? {} : { bookingId }), ...snapshot,
+      }))
       return { items, unreadCount: items.filter(item => item.readAt === null).length }
     })
   }

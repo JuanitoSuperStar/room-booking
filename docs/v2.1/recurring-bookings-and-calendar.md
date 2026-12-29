@@ -65,9 +65,61 @@ Under the same room lock as [schedule changes](../api/room-schedules.md), check 
 
 ### Confirmation rollout
 
-The confirmation endpoint defaults to 503. Use `BOOKING_SERIES_ENABLED=true` only in isolated verification until grouped inbox and delivery readers, ordering, and series lifecycle operations are ready. Preview remains available. Apply migration 0020 and refresh runtime grants before verification. The group record stores the original confirmation time, dates, count, linked event versions and eligible recipient revision. Individual reminders still use the existing delivery queue.
+The confirmation endpoint defaults to 503. Use `BOOKING_SERIES_ENABLED=true` only in isolated verification until series lifecycle operations and deployment checks are complete. Preview remains available. Apply migrations through 0021 and refresh runtime grants before verification. The group record stores the original confirmation time, dates, count, linked event versions and eligible recipient revision. Individual reminders still use the existing delivery queue.
 
 Expired and consumed previews retain only an opaque ID, owner and expiration for up to 24 hours after expiry. During that window the owner receives `PREVIEW_EXPIRED` for a new operation. Unknown, foreign and older references return the same 404. Scheduled cleanup removes obsolete markers. Successful receipts remain replayable independently of preview retention.
+
+### Preview to delivery
+
+```mermaid
+flowchart TD
+  A[Verify session, origin and weekly pattern] --> B[Lock room for shared read]
+  B --> C[Check calendar windows and overlaps]
+  C --> D[Return five-minute preview without holding inventory]
+  D --> E[Choose exclusions and submit operation key]
+  E --> Auth{Verified session and origin?}
+  Auth -->|No| Denied[Reject before reading receipts]
+  Auth -->|Yes| F{Owner operation receipt}
+  F -->|Identical retry| G[Return original receipt]
+  F -->|Changed request| H[409 idempotency conflict]
+  F -->|New operation| I[Lock preview and room for confirmation]
+  I --> J{Preview valid and every selected interval available?}
+  J -->|Expired or changed| K[Rollback and request fresh preview]
+  J -->|Yes| L[Write series, omissions, bookings and member events]
+  L --> M[Store one inbox summary and link every member]
+  M --> N[Queue eligible group email and independent reminders]
+  N --> O{Commit all changes and receipt}
+  O -->|Failure| P[Rollback all writes]
+  O -->|Success| G
+  G -->|Response lost| E
+  O -->|Success| Q[Owner inbox and individual read actions]
+  O -->|Success| R[Claim eligible email with original deadline]
+  O -->|Success| S[Check each reminder against its current booking]
+  S -->|Changed or late| T[Suppress changed or late reminders]
+  S -->|Still eligible| U[Verify recipient and preferences]
+  R --> U
+  U -->|Ineligible| V[Suppress delivery]
+  U -->|Eligible| W[Send through SMTP]
+  W -->|Accepted| X[Record acceptance]
+  W -->|Definite transient failure| Y[Retry with fresh eligibility within budget]
+  Y -->|Within budget and deadline| R
+  W -->|Ambiguous| Z[Quarantine and reconcile relay evidence]
+  Z -->|Confirmed accepted| X
+  Z -->|Confirmed non-acceptance| Y
+  Y -->|Deadline or budget reached| AA[End delivery without another send]
+```
+
+Session failures return 401, invalid input returns 400 and a foreign preview returns 404. A lost response requires the identical key and payload. A changed preview requires fresh choices and a new key. No SMTP call occurs inside the booking transaction.
+
+### Grouped confirmation in 0021
+
+The owner receives one `SERIES_CONFIRMED` inbox entry with the original room label, office time, count and selected dates. Reading one summary or marking all read changes only the owner's inbox. The summary excludes titles, recipient data and omissions. Each selected occurrence retains its own history and reminder binding.
+
+The earliest original booking event anchors one email job. Links to the other member events block later changes on every affected booking until the confirmation reaches a terminal state or its original deadline. Reminders bypass that dependency. The worker validates the current recipient revision and preferences before delivery. An ambiguous send remains quarantined until relay evidence permits operator reconciliation.
+
+Migration 0021 preserves group records and links from 0020. It queues only stored eligible intents, using the original creation time. Old intents outside their 24-hour window expire. Changed recipient bindings and disabled confirmations suppress delivery. For 0020 groups, any explicit preference row also suppresses delivery because that release kept no consent history. This prevents an opt-out followed by an opt-in from reviving an old intent. The inbox remains available. Default preferences without a row retain eligible intents. New 0021 groups use current preferences at confirmation and dispatch. The unique anchor prevents a second job for the same group. Existing standalone jobs and their history are preserved.
+
+Keep confirmation disabled during rollout. Pause writers and workers, upgrade the database, refresh grants and deploy compatible API, web and mail readers together. Run the PostgreSQL delivery suite with the worker stopped, then restart the worker and verify the isolated Keycloak and Mailpit flow with `BOOKING_SERIES_ENABLED=true` in the API and test environment. The live test verifies one owner message after replay and no omitted dates or private title. Bulk cancellation, grouped cancellation ordering, exception handling, calendar export and the employee series workspace require separate verification before release.
 
 ## Exceptions and cancellation
 
