@@ -96,17 +96,17 @@ function insertBooking(client, roomId, employeeId, start, end) {
   )
 }
 
-async function waitForBlockingTransaction(transaction, waitingPid) {
+async function waitForBlockingTransaction(transaction, waitingPid, blockerPid = null) {
   const deadline = performance.now() + 5_000
   while (performance.now() < deadline) {
     const { rows: [{ blocked }] } = await transaction.query(
-      'SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked',
-      [waitingPid],
+      'SELECT COALESCE($2::int, pg_backend_pid()) = ANY(pg_blocking_pids($1)) AS blocked',
+      [waitingPid, blockerPid],
     )
     if (blocked) return
     await delay(20)
   }
-  assert.fail('The overlapping insert did not wait for the open transaction.')
+  assert.fail('The expected transaction did not block.')
 }
 
 test('concurrent overlapping inserts persist only one booking', async (t) => {
@@ -1251,4 +1251,110 @@ test('a destination created during the source lock wait cannot bypass room locki
   await verify(0)
   const { rows: [{ booking }] } = await pool.query(moveSql, params)
   assert.equal(booking.roomId, destination)
+})
+
+async function reportFixture(t) {
+  const fixture = await createBookingFixtures(t)
+  const admin = fixture.otherActor
+  admin.role = 'administrator'
+  await pool.query("UPDATE employees SET access_role='administrator' WHERE id=$1", [admin.employeeId])
+  const session = { ...admin, verified: true, assurance: '2', roles: ['employee', 'administrator'] }
+  await pool.query('UPDATE app_sessions SET sess=$2 WHERE sid=$1', [admin.sessionId, session])
+  return { ...fixture, admin, session }
+}
+
+test('report access is generation-bound, private and rechecked for every capture', async t => {
+  const { actor, admin, roomId, session } = await reportFixture(t)
+  const grant = (id, generation, enabled) => pool.query('CALL public.set_report_access($1,$2,$3)', [id, generation, enabled])
+  const read = async (who, rooms = [roomId], from = '2000-01-01', to = from) => {
+    const { rows } = await pool.query('SELECT public.read_room_utilization($1,$2,$3,$4) AS input', [who, rooms, from, to])
+    return rows[0].input
+  }
+  const allowed = async () => (await pool.query('SELECT public.report_access($1) AS allowed', [admin])).rows[0].allowed
+  assert.equal(await allowed(), false)
+  await assert.rejects(read(admin), /REPORT_REQUIRED/)
+  await assert.rejects(read(actor), /ADMIN_REQUIRED/)
+  await assert.rejects(grant(actor.employeeId, 0, true), /INVALID_REPORT_GRANT/)
+  await assert.rejects(grant(admin.employeeId, 1, true), /INVALID_REPORT_GRANT/)
+  await grant(admin.employeeId, 0, true)
+  assert.equal(await allowed(), true)
+  await pool.query("UPDATE rooms SET name='Latest label',version=version+1 WHERE id=$1", [roomId])
+  const { capture, metadata } = await read(admin)
+  assert.deepEqual(capture.policies, [])
+  assert.deepEqual(capture.coverage, [])
+  assert.equal(metadata[0].name, 'Latest label')
+  assert.equal(metadata[0].id, roomId)
+  assert.ok(Date.parse(metadata[0].createdAt) > Date.parse('2000-01-01'))
+  const all = await read(admin, null)
+  assert.equal(all.metadata.length, all.capture.rooms.length)
+  await assert.rejects(read(admin, []), /INVALID_REQUEST/)
+  await assert.rejects(read(admin, [roomId, roomId]), /INVALID_REQUEST/)
+  await assert.rejects(read(admin, ['unknown-room']), /INVALID_REQUEST/)
+  await assert.rejects(read(admin, Array(101).fill(roomId)), /REPORT_TOO_LARGE/)
+  await assert.rejects(read(admin, [roomId], '2024-01-01', '2025-01-01'), /INVALID_REQUEST/)
+  await assert.rejects(read({ ...admin, sessionId: randomUUID() }), /AUTHENTICATION_REQUIRED/)
+  await grant(admin.employeeId, 0, false)
+  await assert.rejects(read(admin), /REPORT_REQUIRED/)
+  await grant(admin.employeeId, 0, true)
+  await pool.query('UPDATE employees SET access_generation=1 WHERE id=$1', [admin.employeeId])
+  await assert.rejects(read(admin), /AUTHENTICATION_REQUIRED/)
+  admin.generation = 1
+  await pool.query('UPDATE app_sessions SET sess=$2 WHERE sid=$1', [admin.sessionId, { ...session, generation: 1 }])
+  await assert.rejects(read(admin), /REPORT_REQUIRED/)
+})
+
+test('the runtime can only request reports through the checked functions', async () => {
+  for (const role of ['room_booking_app', 'room_booking_mail']) {
+    const { rows: [rights] } = await pool.query(`SELECT
+      has_table_privilege($1,'public.report_grants','SELECT, INSERT, UPDATE, DELETE') AS grants,
+      has_function_privilege($1,'public.set_report_access(uuid,integer,boolean)','EXECUTE') AS operator,
+      has_function_privilege($1,'public.report_access(jsonb)','EXECUTE') AS profile,
+      has_function_privilege($1,'public.read_room_utilization(jsonb,text[],date,date)','EXECUTE') AS report,
+      has_function_privilege($1,'public.capture_report_input(text[],date,date)','EXECUTE') AS raw`, [role])
+    const app = role === 'room_booking_app'
+    assert.deepEqual(rights, { grants: false, operator: false, profile: app, report: app, raw: false })
+  }
+})
+
+test('a report waiting for a room rechecks session expiry and serializes grant revocation', async t => {
+  const { admin, roomId } = await reportFixture(t)
+  const grant = (client, enabled) => client.query('CALL public.set_report_access($1,$2,$3)', [admin.employeeId, 0, enabled])
+  const read = client => client.query(
+    "SELECT public.read_room_utilization($1,$2,'2030-01-07','2030-01-07') AS input", [admin, [roomId]])
+  await grant(pool, true)
+  const writer = await pool.connect()
+  const reader = await pool.connect()
+  const operator = await pool.connect()
+  let pending, revoke
+  try {
+    const { rows: [{ pid: readerPid }] } = await reader.query('SELECT pg_backend_pid() AS pid')
+    const { rows: [{ pid: operatorPid }] } = await operator.query('SELECT pg_backend_pid() AS pid')
+    const lockRoom = async () => {
+      await writer.query('BEGIN')
+      await writer.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [roomId])
+      pending = read(reader)
+      await waitForBlockingTransaction(writer, readerPid)
+    }
+
+    await pool.query("UPDATE app_sessions SET expire=clock_timestamp()+interval '1 second' WHERE sid=$1", [admin.sessionId])
+    await lockRoom()
+    await writer.query("SELECT pg_sleep(GREATEST(0,extract(epoch FROM expire-clock_timestamp()))+0.01) FROM app_sessions WHERE sid=$1", [admin.sessionId])
+    await writer.query('COMMIT')
+    await assert.rejects(pending, /AUTHENTICATION_REQUIRED/)
+
+    await pool.query("UPDATE app_sessions SET expire=clock_timestamp()+interval '1 hour' WHERE sid=$1", [admin.sessionId])
+    await lockRoom()
+    revoke = grant(operator, false)
+    await waitForBlockingTransaction(writer, operatorPid, readerPid)
+    await writer.query('COMMIT')
+    assert.deepEqual((await pending).rows[0].input.capture.rooms, [roomId])
+    await revoke
+    await assert.rejects(read(reader), /REPORT_REQUIRED/)
+  } finally {
+    await writer.query('ROLLBACK')
+    await Promise.allSettled([pending, revoke])
+    writer.release()
+    reader.release()
+    operator.release()
+  }
 })

@@ -83,3 +83,5 @@ GRANT EXECUTE ON FUNCTION public.authorize_booking_email(uuid,uuid,text,text) TO
 GRANT EXECUTE ON FUNCTION public.finish_booking_email(uuid,uuid,text) TO room_booking_mail;
 GRANT EXECUTE ON FUNCTION public.employee_notification_preferences(jsonb) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.save_notification_preferences(jsonb,integer,boolean,boolean,boolean,boolean,integer) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.report_access(jsonb) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.read_room_utilization(jsonb,text[],date,date) TO room_booking_app;

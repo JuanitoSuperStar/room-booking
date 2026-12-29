@@ -22,7 +22,7 @@ export class SessionGuard implements CanActivate {
     const http = context.switchToHttp()
     const res = http.getResponse<Response>()
     res.setHeader('Cache-Control', 'no-store')
-    const result = await this.access.verify(http.getRequest<Request>(), res)
+    const result = await this.access.verify(http.getRequest<Request>(), res, true)
     if (result === 'unavailable') throw identityUnavailable()
     if (result !== 'valid') throw new UnauthorizedException()
     return true

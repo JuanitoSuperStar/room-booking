@@ -45,7 +45,7 @@ export class AdministratorGuard implements CanActivate {
     const req = http.getRequest<Request>()
     const res = http.getResponse<Response>()
     res.setHeader('Cache-Control', 'no-store')
-    const result = await this.access.verify(req, res)
+    const result = await this.access.verify(req, res, context.getClass() === AdminController)
     if (result === 'invalid') throw adminError('AUTHENTICATION_REQUIRED')
     if (result === 'unavailable') throw adminError('IDENTITY_UNAVAILABLE')
     const read = req.method === 'GET' || req.method === 'HEAD'

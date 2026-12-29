@@ -50,7 +50,7 @@ export class SessionAccess {
     return 'invalid'
   }
 
-  async verify(req: Request, res: Response): Promise<SessionResult> {
+  async verify(req: Request, res: Response, includeReports = false): Promise<SessionResult> {
     try {
       const actor = sessionActor(req)
       if (!actor || actor.issuer !== this.config.issuer.href || !await this.store.isCurrent(actor)) return await this.reject(req, res)
@@ -67,10 +67,14 @@ export class SessionAccess {
         return await this.reject(req, res)
       }
       if (!await this.store.isCurrent(actor)) return await this.reject(req, res)
+      const granted: string[] = permissions(result.roles)
+      if (includeReports && role === 'administrator' && await this.store.canReadReports(actor)) {
+        granted.push('reports:read')
+      }
       req.roomBookingActor = actor
       req.roomBookingProfile = {
         employeeId: actor.employeeId, displayName: result.displayName,
-        roles: result.roles, permissions: permissions(result.roles),
+        roles: result.roles, permissions: granted,
       }
       return 'valid'
     } catch {

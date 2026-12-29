@@ -5,7 +5,7 @@ import session from 'express-session'
 import { Pool } from 'pg'
 import { AUTH_CONFIG, LOGIN_LIFETIME_MS, SESSION_COOKIE, SESSION_LIFETIME_MS, type AuthConfig } from './auth-config'
 import { type AccessRole, type AppRole } from './roles'
-import { currentSession, storedSession, transaction, type SessionActor } from './session-state'
+import { currentSession, storedSession, transaction, withActorTransaction, type SessionActor } from './session-state'
 
 export interface LoginAttempt {
   nonce: string
@@ -113,6 +113,13 @@ export class AuthStore implements OnApplicationShutdown {
       [issuer, subject],
     )
     return rows[0]
+  }
+
+  canReadReports(actor: SessionActor) {
+    return withActorTransaction(this.pool, actor, () => new Error('AUTHENTICATION_REQUIRED'), async client => {
+      const { rows } = await client.query<{ allowed: boolean }>('SELECT public.report_access($1) AS allowed', [actor])
+      return rows[0].allowed
+    }, true)
   }
 
   isCurrent(actor: SessionActor) {

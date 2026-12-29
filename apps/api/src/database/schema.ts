@@ -117,6 +117,11 @@ export const roomClosures = pgTable('room_closures', {
   check('closure_date', sql`${table.date} BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'`),
 ])
 
+export const reportGrants = pgTable('report_grants', {
+  employeeId: uuid('employee_id').primaryKey().references(() => employees.id, { onDelete: 'cascade' }),
+  accessGeneration: integer('access_generation').notNull(),
+})
+
 export const roomPolicyCoverage = pgTable('room_policy_coverage', {
   roomId: text('room_id').notNull(),
   startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
