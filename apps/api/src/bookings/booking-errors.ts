@@ -1,6 +1,9 @@
 import { HttpException } from '@nestjs/common'
 
 const bookingErrors = {
+  PREVIEW_NOT_FOUND: { status: 404, message: 'Preview not found.' },
+  PREVIEW_EXPIRED: { status: 409, message: 'This preview has expired. Request a new preview.' },
+  PREVIEW_CHANGED: { status: 409, message: 'Availability changed. Request a new preview.' },
   INVALID_BOOKING: { status: 400, message: 'The booking data or selected time is invalid.' },
   AUTHENTICATION_REQUIRED: { status: 401, message: 'Sign in to access bookings.' },
   IDENTITY_UNAVAILABLE: { status: 503, message: 'Identity verification is unavailable.' },

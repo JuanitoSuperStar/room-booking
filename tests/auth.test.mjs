@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { test } from 'node:test'
-import { deleteFixtureRooms } from './room-fixtures.mjs'
+import { deleteFixtureRooms, deleteFixtureSeries } from './room-fixtures.mjs'
 import pg from 'pg'
 import { keycloakLoginAction } from './keycloak-login-form.mjs'
 
@@ -1563,4 +1563,58 @@ test('weekly preview requires a verified session, exact origin and JSON', async 
   assert.match(result.previewId, /^[0-9a-f-]{36}$/)
   await signOut(client)
   await send(401)
+})
+
+test('weekly confirmation is gated and replays a private atomic receipt when enabled', async t => {
+  const client = browser()
+  const employeeId = await signIn(client, ...accounts[0])
+  const db = new pg.Client({
+    host: '127.0.0.1', port: Number(process.env.POSTGRES_PORT ?? 5432), database: 'room_booking',
+    user: 'room_booking', password: process.env.POSTGRES_PASSWORD ?? 'room_booking_dev',
+  })
+  await db.connect()
+  const roomId = 'test-' + randomUUID()
+  const key = randomUUID()
+  let previewId
+  t.after(async () => {
+    try {
+      const { rows } = await db.query("SELECT id FROM booking_series WHERE pattern->>'roomId'=$1", [roomId])
+      for (const row of rows) await deleteFixtureSeries(db, row.id)
+      await db.query('DELETE FROM domain_commands WHERE actor_id=$1 AND operation_id=$2', [employeeId, key])
+      await db.query('DELETE FROM series_previews WHERE id=$1', [previewId])
+      await db.query('DELETE FROM expired_series_previews WHERE id=$1', [previewId])
+      await db.query('DELETE FROM bookings WHERE room_id=$1', [roomId])
+      await deleteFixtureRooms(db, [roomId])
+    } finally { await db.end() }
+  })
+  await db.query("INSERT INTO rooms(id,name) VALUES ($1,'Series fixture')", [roomId])
+  const url = origin + '/api/booking-series'
+  const post = async (path, payload, status, extra = {}) => {
+    const response = await client.visit(url + path, { method: 'POST', body: JSON.stringify(payload),
+      headers: { Origin: origin, 'Content-Type': 'application/json', ...extra } })
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return response.json()
+  }
+  const preview = await post('/preview', {
+    roomId, firstDate: '2030-01-07', endDate: '2030-01-21', startTime: '10:00', durationMinutes: 60,
+  }, 200)
+  previewId = preview.previewId
+  const payload = { previewId, excludedDates: ['2030-01-14'] }
+  const headers = { 'Idempotency-Key': key }
+  await post('', payload, 403, { ...headers, Origin: 'https://wrong.example' })
+  if (process.env.BOOKING_SERIES_ENABLED === 'true') {
+    await post('', payload, 400)
+    await post('', { ...payload, excludedDates: ['2030-01-14', '2030-01-14'] }, 400, headers)
+    const result = await post('', payload, 201, headers)
+    assert.deepEqual(result.bookings.map(row => row.originalDate), ['2030-01-07', '2030-01-21'])
+    assert.deepEqual(await post('', payload, 201, headers), result)
+    assert.equal((await post('', { ...payload, excludedDates: [] }, 409, headers)).code, 'IDEMPOTENCY_CONFLICT')
+    assert.equal((await post('', payload, 409, { 'Idempotency-Key': randomUUID() })).code, 'PREVIEW_EXPIRED')
+  } else {
+    await post('', payload, 503, headers)
+    assert.equal((await db.query('SELECT id FROM bookings WHERE room_id=$1', [roomId])).rowCount, 0)
+  }
+  await signOut(client)
+  await post('', payload, 401, headers)
 })

@@ -9,3 +9,10 @@ export async function deleteFixtureRooms(db, ids) {
     await db.query('DELETE FROM public.room_policy_coverage WHERE room_id = ANY($1::text[])', [ids])
   }
 }
+
+export async function deleteFixtureSeries(db, seriesId) {
+  await db.query('DELETE FROM series_confirmation_events WHERE series_id=$1', [seriesId])
+  await db.query('DELETE FROM series_confirmations WHERE series_id=$1', [seriesId])
+  await db.query('DELETE FROM series_occurrences WHERE series_id=$1', [seriesId])
+  await db.query('DELETE FROM booking_series WHERE id=$1', [seriesId])
+}

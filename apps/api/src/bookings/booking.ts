@@ -52,6 +52,15 @@ export function parseBooking(body: unknown): CreateBooking {
   return { roomId, date, startTime, durationMinutes, title: title === undefined ? null : title }
 }
 
+export function parseSeriesConfirmation(body: unknown) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw bookingError('INVALID_BOOKING')
+  const { previewId, excludedDates } = body as Record<string, unknown>
+  if (Object.keys(body).length !== 2 || typeof previewId !== 'string' || !Array.isArray(excludedDates) ||
+      excludedDates.length > 12 || new Set(excludedDates).size !== excludedDates.length ||
+      excludedDates.some(value => !calendarDate(value))) throw bookingError('INVALID_BOOKING')
+  return { previewId: parseBookingId(previewId), excludedDates: excludedDates as string[] }
+}
+
 export function parseSeriesPreview(body: unknown) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw bookingError('INVALID_BOOKING')
   const { firstDate, endDate, ...fields } = body as Record<string, unknown>

@@ -46,6 +46,35 @@ export function responseErrors(codes: BookingErrorCode[], description: string) {
   } } }
 }
 
+export function ApiSeriesConfirmation() {
+  const id = { type: 'string', format: 'uuid' }
+  const date = requestProperties.date
+  const excludedDates = { type: 'array', uniqueItems: true, maxItems: 12, items: date }
+  return applyDecorators(
+    ApiOperation({ summary: 'Confirm a weekly series atomically', description: 'Requires series writes to be enabled. Retry the identical request with the same key.' }),
+    ApiHeader({ name: 'Origin', required: true }),
+    ApiHeader({ name: 'Idempotency-Key', required: true, schema: id }),
+    ApiBody({ schema: {
+      type: 'object', additionalProperties: false, required: ['previewId', 'excludedDates'],
+      properties: { previewId: id, excludedDates },
+    } }),
+    ApiCreatedResponse({ description: 'Original receipt, including on replay.', schema: {
+      type: 'object', required: ['seriesId', 'revision', 'excludedDates', 'bookings'], properties: {
+        seriesId: id, revision: { type: 'integer' }, excludedDates,
+        bookings: { type: 'array', items: { type: 'object', required: ['bookingId', 'originalDate'],
+          properties: { bookingId: id, originalDate: date } } },
+      },
+    } }),
+    ApiBadRequestResponse(responseError('INVALID_BOOKING', 'Invalid selection or key.')),
+    ApiUnauthorizedResponse(responseError('AUTHENTICATION_REQUIRED', 'Verified session required.')),
+    ApiForbiddenResponse(responseError('INVALID_ORIGIN', 'Invalid origin.')),
+    ApiNotFoundResponse(responseError('PREVIEW_NOT_FOUND', 'Unknown or foreign preview.')),
+    ApiConflictResponse(responseErrors(['PREVIEW_EXPIRED','PREVIEW_CHANGED','IDEMPOTENCY_CONFLICT'],
+      'Expired preview, changed dates (changes lists date and reason), or conflicting operation key.')),
+    ApiServiceUnavailableResponse(responseErrors(['IDENTITY_UNAVAILABLE','TEMPORARILY_UNAVAILABLE'], 'Series writes are unavailable.')),
+  )
+}
+
 export function ApiSeriesPreview() {
   const { date, ...fields } = requestProperties
   return applyDecorators(

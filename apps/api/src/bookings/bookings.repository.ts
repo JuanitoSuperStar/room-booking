@@ -5,7 +5,7 @@ import { Pool } from 'pg'
 import { transaction, withActorTransaction, type SessionActor } from '../auth/session-state'
 import { OFFICE_TIME_ZONE } from '../rooms/availability'
 import { type Booking, type CreateBooking, type UpcomingBooking, endTime } from './booking'
-import { bookingError, type BookingErrorCode } from './booking-errors'
+import { bookingError, bookingErrorExample, type BookingErrorCode } from './booking-errors'
 
 function databaseError(error: unknown, code: string, constraint?: string) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code &&
@@ -16,6 +16,7 @@ function domainFailure(error: unknown): BookingErrorCode | undefined {
   if (databaseError(error, 'P0001') && error instanceof Error) {
     switch (error.message) {
       case 'STALE_BOOKING': case 'BOOKING_STARTED': case 'BOOKING_NOT_FOUND': case 'ACTION_UNAVAILABLE': case 'IDEMPOTENCY_CONFLICT':
+      case 'PREVIEW_NOT_FOUND': case 'PREVIEW_EXPIRED':
       case 'INVALID_BOOKING': case 'ROOM_NOT_FOUND': case 'ROOM_CLOSED': case 'ROOM_INACTIVE': case 'AUTHENTICATION_REQUIRED':
         return error.message
     }
@@ -48,6 +49,24 @@ export class BookingsRepository implements OnModuleInit, OnApplicationShutdown {
         }
       }
     }
+  }
+
+  async confirm(actor: SessionActor, key: string, input: { previewId: string; excludedDates: string[] }) {
+    return this.transaction(() => withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
+      try {
+        const { rows } = await client.query(
+          'SELECT public.confirm_booking_series($1,$2,$3,$4) AS result',
+          [actor, key, input.previewId, input.excludedDates],
+        )
+        return rows[0].result
+      } catch (error) {
+        if (databaseError(error, 'P0001') && error instanceof Error && error.message === 'PREVIEW_CHANGED' &&
+            'detail' in error && typeof error.detail === 'string') {
+          throw new HttpException({ ...bookingErrorExample('PREVIEW_CHANGED'), changes: JSON.parse(error.detail) }, 409)
+        }
+        throw error
+      }
+    }, true))
   }
 
   async preview(actor: SessionActor, booking: CreateBooking & { endDate: string }) {

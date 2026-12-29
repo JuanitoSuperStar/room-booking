@@ -3,12 +3,18 @@ import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import type { Request, Response } from 'express'
 import { SESSION_SECURITY_SCHEME } from '../auth/auth-openapi'
 import { BookingGuard } from './booking-guard'
-import { parseBooking, parseBookingId, parseHistory, parseReschedule, parseSeriesPreview } from './booking'
+import { parseBooking, parseBookingId, parseHistory, parseReschedule, parseSeriesConfirmation, parseSeriesPreview } from './booking'
 import { BookingsRepository } from './bookings.repository'
 import { bookingError } from './booking-errors'
 import { bookingCalendar } from './calendar'
 import { ApiCalendar, ApiHistory, ApiReschedule } from './history-openapi'
-import { ApiCancelBooking, ApiCreateBooking, ApiListBookings, ApiSeriesPreview } from './bookings-openapi'
+import { ApiCancelBooking, ApiCreateBooking, ApiListBookings, ApiSeriesConfirmation, ApiSeriesPreview } from './bookings-openapi'
+
+function operationKey(req: Request) {
+  const keys = req.rawHeaders.filter((header, i) => i % 2 === 0 && header.toLowerCase() === 'idempotency-key')
+  if (keys.length !== 1) throw bookingError('INVALID_BOOKING')
+  return parseBookingId(req.get('Idempotency-Key') ?? '')
+}
 
 @ApiTags('Bookings')
 @ApiCookieAuth(SESSION_SECURITY_SCHEME)
@@ -57,9 +63,7 @@ export class BookingsController {
   @Put(':bookingId/reschedule')
   @ApiReschedule()
   reschedule(@Req() req: Request, @Param('bookingId') id: string, @Body() body: unknown) {
-    const keys = req.rawHeaders.filter((header, i) => i % 2 === 0 && header.toLowerCase() === 'idempotency-key')
-    if (keys.length !== 1) throw bookingError('INVALID_BOOKING')
-    const key = parseBookingId(req.get('Idempotency-Key') ?? '')
+    const key = operationKey(req)
     return this.bookings.reschedule(req.roomBookingActor!, key, parseBookingId(id).toLowerCase(), parseReschedule(body))
   }
 
@@ -83,6 +87,13 @@ export class BookingsController {
 @Controller('booking-series')
 export class BookingSeriesController {
   constructor(private readonly bookings: BookingsRepository) {}
+
+  @Post()
+  @ApiSeriesConfirmation()
+  confirm(@Req() req: Request, @Body() body: unknown) {
+    if (process.env.BOOKING_SERIES_ENABLED !== 'true') throw bookingError('TEMPORARILY_UNAVAILABLE')
+    return this.bookings.confirm(req.roomBookingActor!, operationKey(req), parseSeriesConfirmation(body))
+  }
 
   @Post('preview')
   @HttpCode(200)
