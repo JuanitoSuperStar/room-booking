@@ -117,6 +117,15 @@ export const roomClosures = pgTable('room_closures', {
   check('closure_date', sql`${table.date} BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'`),
 ])
 
+export const seriesPreviews = pgTable('series_previews', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  pattern: jsonb('pattern').notNull(),
+  roomVersion: integer('room_version').notNull(),
+  dates: jsonb('dates').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, table => [index('series_preview_expiry').on(table.expiresAt)])
+
 export const reportGrants = pgTable('report_grants', {
   employeeId: uuid('employee_id').primaryKey().references(() => employees.id, { onDelete: 'cascade' }),
   accessGeneration: integer('access_generation').notNull(),

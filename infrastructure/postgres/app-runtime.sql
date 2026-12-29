@@ -85,3 +85,5 @@ GRANT EXECUTE ON FUNCTION public.employee_notification_preferences(jsonb) TO roo
 GRANT EXECUTE ON FUNCTION public.save_notification_preferences(jsonb,integer,boolean,boolean,boolean,boolean,integer) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.report_access(jsonb) TO room_booking_app;
 GRANT EXECUTE ON FUNCTION public.read_room_utilization(jsonb,text[],date,date) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.preview_booking_series(jsonb,text,date,date,time,integer,text) TO room_booking_app;
+GRANT EXECUTE ON FUNCTION public.purge_series_previews() TO room_booking_app;

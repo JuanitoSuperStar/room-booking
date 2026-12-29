@@ -1358,3 +1358,97 @@ test('a report waiting for a room rechecks session expiry and serializes grant r
     operator.release()
   }
 })
+
+test('weekly previews bind the owner and room version without reserving or delivering', async t => {
+  const { roomId, actor, otherEmployeeId } = await createBookingFixtures(t)
+  const preview = async (end = '2030-02-11', first = '2030-01-07') => (await pool.query(
+    "SELECT public.preview_booking_series($1,$2,$3,$4,'10:00',60,'Planning') AS result",
+    [actor, roomId, first, end])).rows[0].result
+  await pool.query(`INSERT INTO room_closures(room_id,date,start_minute,end_minute,kind,reason)
+    VALUES ($1,'2030-01-14',630,660,'maintenance','Private')`, [roomId])
+  await pool.query(`INSERT INTO bookings(room_id,employee_id,starts_at,ends_at,title)
+    VALUES ($1,$2,'2030-01-28T10:30:00-04:00','2030-01-28T11:00:00-04:00','Private meeting')`, [roomId, otherEmployeeId])
+  const result = await preview()
+  assert.deepEqual(result.dates, [
+    { date: '2030-01-07', status: 'available' }, { date: '2030-01-14', status: 'closed' },
+    { date: '2030-01-21', status: 'available' }, { date: '2030-01-28', status: 'occupied' },
+    { date: '2030-02-04', status: 'available' }, { date: '2030-02-11', status: 'available' },
+  ])
+  assert.deepEqual(Object.keys(result).sort(), ['dates', 'expiresAt', 'previewId'])
+  const { rows: [saved] } = await pool.query(`SELECT p.*, r.version, expires_at > clock_timestamp() AS valid,
+    expires_at <= clock_timestamp()+interval '5 minutes' AS bounded
+    FROM series_previews p JOIN rooms r ON r.id=$2 WHERE p.id=$1`, [result.previewId, roomId])
+  assert.equal(saved.employee_id, actor.employeeId)
+  assert.equal(saved.room_version, saved.version)
+  assert.deepEqual(saved.dates, result.dates)
+  assert.equal(saved.pattern.title, 'Planning')
+  assert.ok(saved.valid && saved.bounded)
+  await pool.query("UPDATE series_previews SET expires_at=clock_timestamp() WHERE id=$1", [result.previewId])
+  assert.equal((await preview('2030-03-31')).dates.length, 12)
+  assert.equal((await pool.query('SELECT id FROM series_previews WHERE id=$1', [result.previewId])).rowCount, 0)
+  await assert.rejects(preview('2030-04-01'), /INVALID_BOOKING/)
+  await assert.rejects(preview('2000-01-01', '2000-01-01'), /INVALID_BOOKING/)
+  assert.equal((await pool.query('SELECT id FROM bookings WHERE room_id=$1', [roomId])).rowCount, 1)
+  for (const table of ['booking_email_jobs', 'bookings']) {
+    assert.equal((await pool.query('SELECT 1 FROM ' + table + ' WHERE employee_id=$1', [actor.employeeId])).rowCount, 0)
+  }
+  for (const role of ['room_booking_app', 'room_booking_mail']) {
+    const { rows: [rights] } = await pool.query(`SELECT has_table_privilege($1,'public.series_previews','SELECT,INSERT,UPDATE,DELETE') AS raw,
+      has_function_privilege($1,'public.preview_booking_series(jsonb,text,date,date,time,integer,text)','EXECUTE') AS permitted`, [role])
+    assert.deepEqual(rights, { raw: false, permitted: role === 'room_booking_app' })
+  }
+  await pool.query('UPDATE rooms SET active=false, version=version+1 WHERE id=$1', [roomId])
+  await assert.rejects(preview(), /ROOM_NOT_FOUND/)
+})
+
+test('a weekly preview denied after session expiry during a room wait leaves no reference', async t => {
+  const { roomId, actor } = await createBookingFixtures(t)
+  const writer = await pool.connect()
+  const reader = await pool.connect()
+  let pending
+  try {
+    await pool.query("UPDATE app_sessions SET expire=clock_timestamp()+interval '1 second' WHERE sid=$1", [actor.sessionId])
+    await writer.query('BEGIN')
+    await writer.query('SELECT id FROM rooms WHERE id=$1 FOR UPDATE', [roomId])
+    pending = reader.query("SELECT public.preview_booking_series($1,$2,'2030-01-07','2030-01-07','10:00',60,NULL)", [actor, roomId])
+    await waitForBlockingTransaction(writer, reader.processID)
+    await writer.query("SELECT pg_sleep(GREATEST(0,extract(epoch FROM expire-clock_timestamp()))+0.01) FROM app_sessions WHERE sid=$1", [actor.sessionId])
+    await writer.query('COMMIT')
+    await assert.rejects(pending, /AUTHENTICATION_REQUIRED/)
+    assert.equal((await pool.query('SELECT id FROM series_previews WHERE employee_id=$1', [actor.employeeId])).rowCount, 0)
+  } finally {
+    await writer.query('ROLLBACK')
+    await Promise.allSettled([pending])
+    writer.release()
+    reader.release()
+  }
+})
+
+test('idle preview cleanup skips locked and active rows and drains expired references in bounded batches', async t => {
+  const { actor } = await createBookingFixtures(t)
+  const { rows } = await pool.query(`INSERT INTO series_previews(employee_id,pattern,room_version,dates,expires_at)
+    SELECT $1,'{}',1,'[]',clock_timestamp() + CASE WHEN n=103 THEN interval '1 hour' ELSE interval '-1 hour' END
+    FROM generate_series(1,103) n RETURNING id, expires_at > clock_timestamp() AS active`, [actor.employeeId])
+  const active = rows.find(row => row.active).id
+  const locked = rows.find(row => !row.active).id
+  const client = await pool.connect()
+  const purge = async () => (await pool.query('SELECT public.purge_series_previews() AS count')).rows[0].count
+  const remaining = async () => (await pool.query('SELECT id FROM series_previews WHERE employee_id=$1', [actor.employeeId])).rows.map(row => row.id)
+  try {
+    await client.query('BEGIN')
+    await client.query('SELECT id FROM series_previews WHERE id=$1 FOR UPDATE', [locked])
+    assert.equal(await purge(), 100)
+    await purge()
+    assert.deepEqual(new Set(await remaining()), new Set([active, locked]))
+    await client.query('COMMIT')
+    await purge()
+    assert.deepEqual(await remaining(), [active])
+  } finally {
+    await client.query('ROLLBACK')
+    client.release()
+  }
+  for (const role of ['room_booking_app', 'room_booking_mail']) {
+    const { rows: [rights] } = await pool.query("SELECT has_function_privilege($1,'public.purge_series_previews()','EXECUTE') AS permitted", [role])
+    assert.equal(rights.permitted, role === 'room_booking_app')
+  }
+})
