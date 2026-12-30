@@ -100,6 +100,22 @@ export function ApiListNotifications() {
                       dates: { type: 'array', minItems: 1, maxItems: 12, items: itemProperties.date },
                     },
                   },
+                  {
+                    type: 'object', additionalProperties: false,
+                    required: ['id', 'seriesId', 'type', 'createdAt', 'readAt', 'count', 'occurrences'],
+                    properties: {
+                      id: itemProperties.id, seriesId: itemProperties.id,
+                      type: { type: 'string', enum: ['SERIES_CANCELED'] },
+                      createdAt: itemProperties.createdAt, readAt: itemProperties.readAt,
+                      count: { type: 'integer', minimum: 1, maximum: 12 },
+                      occurrences: { type: 'array', minItems: 1, maxItems: 12, items: {
+                        type: 'object', required: ['roomName', 'date', 'startTime', 'endTime'], properties: {
+                          roomName: itemProperties.roomName, date: itemProperties.date,
+                          startTime: itemProperties.startTime, endTime: itemProperties.endTime,
+                        },
+                      } },
+                    },
+                  },
                   notificationItem('BOOKING_CANCELED', { canceledByAdministration: { type: 'boolean' } }),
                   notificationItem('BOOKING_RESCHEDULED', {
                     previous: { type: 'object', required: Object.keys(previousProperties), properties: previousProperties, additionalProperties: false },

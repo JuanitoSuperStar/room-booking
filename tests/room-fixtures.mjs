@@ -11,6 +11,9 @@ export async function deleteFixtureRooms(db, ids) {
 }
 
 export async function deleteFixtureSeries(db, seriesId) {
+  await db.query('DELETE FROM series_cancel_previews WHERE series_id=$1', [seriesId])
+  await db.query('DELETE FROM series_cancellation_events WHERE cancellation_id IN (SELECT id FROM series_cancellations WHERE series_id=$1)', [seriesId])
+  await db.query('DELETE FROM series_cancellations WHERE series_id=$1', [seriesId])
   await db.query('DELETE FROM series_confirmation_events WHERE series_id=$1', [seriesId])
   await db.query('DELETE FROM series_confirmations WHERE series_id=$1', [seriesId])
   await db.query('DELETE FROM series_occurrences WHERE series_id=$1', [seriesId])

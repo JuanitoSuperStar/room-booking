@@ -4,6 +4,12 @@ export type Notification = {
   id: string
   createdAt: string
   readAt: string | null
+} & ({
+  type: 'SERIES_CANCELED'
+  seriesId: string
+  count: number
+  occurrences: { roomName: string; date: string; startTime: string; endTime: string }[]
+} | ({
   roomName: string
   startTime: string
   endTime: string
@@ -18,7 +24,7 @@ export type Notification = {
   date: string
   canceledByAdministration?: boolean
   previous?: { roomName: string; date: string; startTime: string; endTime: string }
-})
+})))
 
 export type NotificationInbox = {
   items: Notification[]
@@ -26,6 +32,7 @@ export type NotificationInbox = {
 }
 
 export function notificationTitle(notification: Notification) {
+  if (notification.type === 'SERIES_CANCELED') return 'Booking series canceled'
   if (notification.type === 'SERIES_CONFIRMED') return 'Booking series confirmed'
   if (notification.type === 'BOOKING_RESCHEDULED') return 'Booking rescheduled'
   if (notification.canceledByAdministration) return 'Canceled by administration'

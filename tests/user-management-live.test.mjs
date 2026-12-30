@@ -125,7 +125,7 @@ async function fixtureOwner(t) {
         await db.query(`DELETE FROM app_sessions WHERE sess->>'employeeId' = ANY($1::text[])`, [ids])
         const series = await db.query('SELECT id FROM booking_series WHERE employee_id=ANY($1::uuid[])', [ids])
         for (const row of series.rows) await deleteFixtureSeries(db, row.id)
-        await db.query("DELETE FROM domain_commands WHERE actor_id=ANY($1::uuid[]) AND action='series.confirm'", [ids])
+        await db.query("DELETE FROM domain_commands WHERE actor_id=ANY($1::uuid[]) AND action IN ('series.confirm','series.cancel','booking.reschedule')", [ids])
         await db.query(`DELETE FROM bookings WHERE employee_id = ANY($1::uuid[])`, [ids])
         await db.query(`DELETE FROM employees WHERE id = ANY($1::uuid[])`, [ids])
       }
@@ -865,4 +865,97 @@ test('grouped confirmation reaches only the series owner once with the selected 
     for (const item of messages) fixtures.messages.add(item.ID)
     assert.equal(messages.length, email === owner.email ? 1 : 0)
   }
+})
+
+test('grouped cancellation waits for the changed member before sending one private message', { timeout: 60_000 }, async t => {
+  if (process.env.BOOKING_SERIES_ENABLED !== 'true') return t.skip('Series confirmation is disabled')
+  const fixtures = await fixtureOwner(t)
+  const owner = await fixtures.user('cancel-owner'), other = await fixtures.user('cancel-stranger')
+  const client = browser(), stranger = browser()
+  const id = await signIn(client, owner.username, owner.password)
+  await signIn(stranger, other.username, other.password)
+  const roomId = fixtures.prefix + '-source', destination = fixtures.prefix + '-destination'
+  fixtures.rooms.add(roomId)
+  fixtures.rooms.add(destination)
+  await fixtures.db.query("INSERT INTO rooms(id,name) VALUES ($1,'Source'),($2,'Destination')", [roomId, destination])
+  const write = (body, key = randomUUID(), method = 'POST') => ({
+    method, headers: { Origin: origin, 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(body),
+  })
+  const url = origin + '/api/booking-series'
+  const creation = await responseJson(await client.visit(url + '/preview', write({
+    roomId, firstDate: '2030-01-07', endDate: '2030-01-21', startTime: '10:00', durationMinutes: 60, title: 'Private title',
+  })), 200)
+  const receipt = await responseJson(await client.visit(url, write({ previewId: creation.previewId, excludedDates: ['2030-01-14'] })), 201)
+  const detail = url + '/' + receipt.seriesId
+  assert.equal((await stranger.visit(detail)).status, 404)
+  assert.equal((await stranger.visit(detail + '/cancel-preview', write({}))).status, 404)
+  const stale = await responseJson(await client.visit(detail + '/cancel-preview', write({})), 200)
+  assert.equal((await stranger.visit(detail + '/cancel', write({ previewId: stale.previewId }))).status, 404)
+  assert.equal((await waitMessage(fixtures, owner.email, fixtures.messages)).Subject, 'Booking series confirmed')
+  const moved = receipt.bookings.map(booking => booking.bookingId).sort().at(-1)
+  const trigger = 'hold_' + randomUUID().replaceAll('-', '')
+  // Hold only the fixture owner's next mail job at insertion, before a worker can claim it.
+  await fixtures.db.query(`CREATE FUNCTION public.${trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN NEW.due_at := clock_timestamp()+interval '1 hour'; RETURN NEW; END $$`)
+  try {
+    await fixtures.db.query(`CREATE TRIGGER ${trigger} BEFORE INSERT ON public.booking_email_jobs
+      FOR EACH ROW WHEN (NEW.employee_id='${id}' AND NEW.channel='email') EXECUTE FUNCTION public.${trigger}()`)
+    const response = await client.visit(origin + '/api/bookings/' + moved + '/reschedule', write({
+      roomId: destination, version: 1, date: '2030-01-22', startTime: '11:00', durationMinutes: 30,
+    }, randomUUID(), 'PUT'))
+    assert.equal(response.status, 200)
+  } finally {
+    await fixtures.db.query(`DROP TRIGGER IF EXISTS ${trigger} ON public.booking_email_jobs`)
+    await fixtures.db.query(`DROP FUNCTION public.${trigger}()`)
+  }
+  const invalid = await responseJson(await client.visit(detail + '/cancel', write({ previewId: stale.previewId })), 409)
+  assert.equal(invalid.code, 'PREVIEW_CHANGED')
+  const operation = await responseJson(await client.visit(detail + '/cancel-preview', write({})), 200)
+  assert.equal(operation.revision, 2)
+  assert.equal(operation.targets.find(row => row.bookingId === moved).roomId, destination)
+  const cancel = write({ previewId: operation.previewId })
+  const canceled = await responseJson(await client.visit(detail + '/cancel', cancel), 200)
+  assert.equal(canceled.revision, 3)
+  assert.deepEqual(await responseJson(await client.visit(detail + '/cancel', cancel), 200), canceled)
+  const series = await responseJson(await client.visit(detail), 200)
+  assert.equal(series.entries.filter(entry => entry.booking?.status === 'canceled').length, 2)
+  assert.equal(series.entries[1].excluded, true)
+  const inbox = await responseJson(await client.visit(origin + '/api/notifications'), 200)
+  const group = inbox.items.filter(item => item.type === 'SERIES_CANCELED')
+  assert.equal(group.length, 1)
+  assert.equal(group[0].count, 2)
+  assert.equal(group[0].occurrences.at(-1).roomName, 'Destination')
+  assert.ok(!JSON.stringify(group).includes('Private title'))
+  assert.equal(inbox.items.filter(item => item.type === 'BOOKING_CANCELED').length, 0)
+  const jobs = async () => (await fixtures.db.query(`SELECT j.id,j.state,e.type FROM booking_email_jobs j
+    JOIN booking_events e ON e.id=j.event_id WHERE j.employee_id=$1 ORDER BY e.occurred_at`, [id])).rows
+  await delay(1500)
+  const held = await jobs()
+  assert.deepEqual(held.map(row => row.state), ['accepted', 'pending', 'pending'])
+  await fixtures.db.query('UPDATE booking_email_jobs SET due_at=clock_timestamp() WHERE id=$1', [held[1].id])
+  const query = new URLSearchParams({ query: 'to:' + owner.email })
+  let messages = []
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const result = await responseJson(await request(`${mailpit}/api/v1/search?${query}`), 200)
+    messages = (result.messages ?? []).filter(item => item.To.some(to => to.Address === owner.email))
+    for (const item of messages) fixtures.messages.add(item.ID)
+    if (messages.length >= 3 && (await jobs()).every(row => row.state === 'accepted')) break
+    await delay(250)
+  }
+  assert.deepEqual(messages.map(item => item.Subject).sort(), ['Booking rescheduled', 'Booking series canceled', 'Booking series confirmed'])
+  const { rows: attempts } = await fixtures.db.query(`SELECT e.type,a.state FROM booking_email_attempts a
+    JOIN booking_email_jobs j ON j.id=a.job_id JOIN booking_events e ON e.id=j.event_id
+    WHERE j.employee_id=$1 AND a.state IN ('claimed','accepted') ORDER BY a.recorded_at`, [id])
+  assert.deepEqual(attempts.map(row => row.type + ':' + row.state), [
+    'BOOKING_CONFIRMED:claimed', 'BOOKING_CONFIRMED:accepted',
+    'BOOKING_RESCHEDULED:claimed', 'BOOKING_RESCHEDULED:accepted',
+    'BOOKING_CANCELED:claimed', 'BOOKING_CANCELED:accepted',
+  ])
+  const cancellation = messages.find(item => item.Subject === 'Booking series canceled')
+  const message = await responseJson(await request(`${mailpit}/api/v1/message/${cancellation.ID}`), 200)
+  assert.equal(message.Subject, 'Booking series canceled')
+  assert.deepEqual(message.To.map(entry => entry.Address), [owner.email])
+  assert.match(message.Text, /Destination, 22 January 2030, 11:00–11:30/)
+  assert.doesNotMatch(message.Text, /Private title|14 January 2030/)
+  assert.equal((await jobs()).length, 3)
 })

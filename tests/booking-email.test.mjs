@@ -166,3 +166,17 @@ test('grouped mail includes the count and selected office dates once', () => {
   assert.equal(text, '2 bookings (Bolivia time)\nAndes, 7 January 2030, 10:00–11:00\n' +
     'Andes, 21 January 2030, 10:00–11:00\n\nOpen your notifications\n' + origin + '/notifications')
 })
+
+test('grouped cancellation uses each occurrence’s last room and interval', () => {
+  const { subject, text } = bookingMessage({
+    type: 'SERIES_CANCELED', count: 2,
+    occurrences: [
+      { roomName: 'Andes', date: '2030-01-07', startTime: '10:00', endTime: '11:00' },
+      { roomName: 'Sajama', date: '2030-01-22', startTime: '11:00', endTime: '11:30' },
+    ],
+  }, origin)
+  assert.equal(subject, 'Booking series canceled')
+  assert.match(text, /2 bookings/)
+  assert.match(text, /Andes, 7 January 2030, 10:00–11:00/)
+  assert.match(text, /Sajama, 22 January 2030, 11:00–11:30/)
+})
