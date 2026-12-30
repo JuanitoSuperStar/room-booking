@@ -197,3 +197,85 @@ test('reservations must fit a single effective opening, including the midnight b
   assert.equal(canReserve(day, '23:30', 30), true)
   assert.equal(canReserve(day, '23:30', 60), false)
 })
+
+test('weekly preview lists each date without booking and drops stale results', async () => {
+  mockApi()
+  const fallback = globalThis.fetch
+  const dates = [
+    { date, status: 'available' },
+    { date: '2030-01-14', status: 'closed' },
+    { date: '2030-01-21', status: 'occupied' },
+  ]
+  let resolve!: (response: Response) => void
+  let calls = 0
+  globalThis.fetch = async (input, options) => {
+    if (String(input) !== '/api/booking-series/preview') return fallback(input, options)
+    assert.equal(options?.method, 'POST')
+    assert.deepEqual(JSON.parse(String(options?.body)), {
+      roomId, firstDate: date, endDate: '2030-01-21', startTime: '10:00', durationMinutes: 30,
+    })
+    if (++calls === 1) return new Promise<Response>(done => { resolve = done })
+    return Response.json({ dates, expiresAt: new Date(Date.now() + 300000) })
+  }
+  showAgenda()
+  const dialog = within(await open('10:00'))
+  fireEvent.click(dialog.getByLabelText('Repeat weekly'))
+  const end = dialog.getByLabelText('End date (inclusive)')
+  fireEvent.change(end, { target: { value: '2030-04-01' } })
+  const action = dialog.getByRole('button', { name: 'Preview dates' }) as HTMLButtonElement
+  assert.ok(action.disabled)
+  fireEvent.change(end, { target: { value: '2030-01-21' } })
+  fireEvent.click(action)
+  fireEvent.change(end, { target: { value: '2030-01-14' } })
+  resolve(Response.json({ dates, expiresAt: new Date(Date.now() + 300000) }))
+  fireEvent.change(end, { target: { value: '2030-01-21' } })
+  fireEvent.click(action)
+  await dialog.findByText('1 of 3 dates available')
+  assert.ok(dialog.getByText('Room closed'))
+  assert.ok(dialog.getByText('Occupied'))
+  assert.equal(requests.length, 0)
+  assert.equal(calls, 2)
+  fireEvent.click(dialog.getByLabelText('Repeat weekly'))
+  assert.ok(dialog.getByRole('button', { name: 'Confirm booking' }))
+})
+
+test('an expired weekly preview preserves the draft and permits a fresh preview', async () => {
+  mockApi()
+  const fallback = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async (input, options) => {
+    if (String(input) !== '/api/booking-series/preview') return fallback(input, options)
+    return Response.json({
+      expiresAt: new Date(Date.now() + (calls++ ? 300000 : -1)),
+      dates: [{ date, status: 'available' }, { date: '2030-01-14', status: 'closed' }],
+    })
+  }
+  showAgenda()
+  const dialog = within(await open('10:00'))
+  fireEvent.click(dialog.getByLabelText('Repeat weekly'))
+  const end = dialog.getByLabelText('End date (inclusive)') as HTMLInputElement
+  const title = dialog.getByLabelText('Meeting title (optional)') as HTMLInputElement
+  fireEvent.change(end, { target: { value: '2030-01-14' } })
+  fireEvent.change(title, { target: { value: 'Planning' } })
+  fireEvent.submit(title.form!)
+  await dialog.findByText(/Preview expired/)
+  assert.equal(end.value, '2030-01-14')
+  assert.equal(title.value, 'Planning')
+  fireEvent.submit(title.form!)
+  await dialog.findByText('1 of 2 dates available')
+  assert.equal(requests.length, 0)
+})
+
+test('an unauthorized weekly preview invokes session recovery without submitting a booking', async () => {
+  mockApi()
+  const fallback = globalThis.fetch
+  globalThis.fetch = async (input, options) => String(input) === '/api/booking-series/preview'
+    ? new Response(null, { status: 401 }) : fallback(input, options)
+  let expired = false
+  showAgenda(() => { expired = true })
+  const dialog = within(await open('10:00'))
+  fireEvent.click(dialog.getByLabelText('Repeat weekly'))
+  fireEvent.click(dialog.getByRole('button', { name: 'Preview dates' }))
+  await waitFor(() => assert.ok(expired))
+  assert.equal(requests.length, 0)
+})
