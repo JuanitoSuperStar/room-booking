@@ -215,7 +215,7 @@ test('weekly preview lists each date without booking and drops stale results', a
       roomId, firstDate: date, endDate: '2030-01-21', startTime: '10:00', durationMinutes: 30,
     })
     if (++calls === 1) return new Promise<Response>(done => { resolve = done })
-    return Response.json({ dates, expiresAt: new Date(Date.now() + 300000) })
+    return Response.json({ previewId: confirmationId, dates, expiresAt: new Date(Date.now() + 300000) })
   }
   showAgenda()
   const dialog = within(await open('10:00'))
@@ -227,7 +227,7 @@ test('weekly preview lists each date without booking and drops stale results', a
   fireEvent.change(end, { target: { value: '2030-01-21' } })
   fireEvent.click(action)
   fireEvent.change(end, { target: { value: '2030-01-14' } })
-  resolve(Response.json({ dates, expiresAt: new Date(Date.now() + 300000) }))
+  resolve(Response.json({ previewId: confirmationId, dates, expiresAt: new Date(Date.now() + 300000) }))
   fireEvent.change(end, { target: { value: '2030-01-21' } })
   fireEvent.click(action)
   await dialog.findByText('1 of 3 dates available')
@@ -246,6 +246,7 @@ test('an expired weekly preview preserves the draft and permits a fresh preview'
   globalThis.fetch = async (input, options) => {
     if (String(input) !== '/api/booking-series/preview') return fallback(input, options)
     return Response.json({
+      previewId: confirmationId,
       expiresAt: new Date(Date.now() + (calls++ ? 300000 : -1)),
       dates: [{ date, status: 'available' }, { date: '2030-01-14', status: 'closed' }],
     })
@@ -278,4 +279,148 @@ test('an unauthorized weekly preview invokes session recovery without submitting
   fireEvent.click(dialog.getByRole('button', { name: 'Preview dates' }))
   await waitFor(() => assert.ok(expired))
   assert.equal(requests.length, 0)
+})
+
+function seriesApi(confirm: (request: RequestInit) => Promise<Response>) {
+  mockApi()
+  const fallback = globalThis.fetch
+  let previews = 0
+  globalThis.fetch = async (input, options) => {
+    if (String(input) === '/api/booking-series/preview') {
+      return Response.json({
+        previewId: confirmationId, expiresAt: new Date(Date.now() + 300000),
+        dates: [
+          { date, status: 'available' },
+          { date: '2030-01-14', status: 'closed' },
+          { date: '2030-01-21', status: previews++ ? 'occupied' : 'available' },
+        ],
+      })
+    }
+    if (String(input) === '/api/booking-series') return confirm(options!)
+    return fallback(input, options)
+  }
+}
+
+async function reviewSeries() {
+  const dialog = within(await open('10:00'))
+  fireEvent.click(dialog.getByLabelText('Repeat weekly'))
+  fireEvent.change(dialog.getByLabelText('End date (inclusive)'), { target: { value: '2030-01-21' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Preview dates' }))
+  const review = await dialog.findByRole('button', { name: 'Review dates' }) as HTMLButtonElement
+  assert.ok(review.disabled)
+  fireEvent.click(dialog.getByRole('checkbox', { name: /January 14.*Room closed/ }))
+  assert.ok(!review.disabled)
+  fireEvent.click(dialog.getByRole('checkbox', { name: /January 7.*Available/ }))
+  fireEvent.click(dialog.getByRole('checkbox', { name: /January 21.*Available/ }))
+  assert.ok(review.disabled)
+  fireEvent.click(dialog.getByRole('checkbox', { name: /January 7.*Available/ }))
+  fireEvent.click(dialog.getByRole('checkbox', { name: /January 21.*Available/ }))
+  fireEvent.click(review)
+  assert.ok(dialog.getByText('Review weekly bookings'))
+  return dialog
+}
+
+test('weekly confirmation requires review and replays the exact request after a lost response', async () => {
+  const attempts: RequestInit[] = []
+  seriesApi(async options => {
+    attempts.push(options)
+    if (attempts.length === 1) throw new Error('Lost response')
+    return Response.json({
+      seriesId: confirmationId, revision: 1, excludedDates: ['2030-01-14'],
+      bookings: [date, '2030-01-21'].map(originalDate => ({ originalDate, bookingId: crypto.randomUUID() })),
+    }, { status: 201 })
+  })
+  showAgenda()
+  const dialog = await reviewSeries()
+  assert.equal(attempts.length, 0)
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm series' }))
+  await dialog.findByText(/Confirmation is uncertain/)
+  fireEvent.click(dialog.getByRole('button', { name: 'Retry confirmation' }))
+  await screen.findByText('Booking series confirmed.')
+  assert.equal(attempts.length, 2)
+  assert.equal(attempts[0].body, attempts[1].body)
+  assert.deepEqual(JSON.parse(String(attempts[0].body)), { previewId: confirmationId, excludedDates: ['2030-01-14'] })
+  const key = new Headers(attempts[0].headers).get('Idempotency-Key')
+  assert.ok(key)
+  assert.equal(key, new Headers(attempts[1].headers).get('Idempotency-Key'))
+  assert.equal(requests.length, 0)
+})
+
+test('a changed date preserves exclusions, focuses the conflict and requires another review', async () => {
+  seriesApi(async () => Response.json({
+    code: 'PREVIEW_CHANGED', message: 'Availability changed.', changes: [{ date: '2030-01-21', reason: 'occupied' }],
+  }, { status: 409 }))
+  showAgenda()
+  const dialog = await reviewSeries()
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm series' }))
+  const changed = await dialog.findByRole('checkbox', { name: /January 21.*Occupied/ })
+  assert.equal(document.activeElement, changed)
+  assert.equal((dialog.getByRole('checkbox', { name: /January 14.*Room closed/ }) as HTMLInputElement).checked, true)
+  assert.ok((dialog.getByRole('button', { name: 'Review dates' }) as HTMLButtonElement).disabled)
+  assert.equal(dialog.queryByRole('button', { name: 'Confirm series' }), null)
+})
+
+test('an invalid receipt stays pending across navigation and is discarded on identity change', async () => {
+  seriesApi(async () => Response.json({ seriesId: confirmationId, revision: 1, bookings: [], excludedDates: [] }, { status: 201 }))
+  const fallback = globalThis.fetch
+  let employeeId = 'employee-one'
+  globalThis.fetch = async (input, options) => {
+    if (String(input) === '/api/auth/me') return Response.json({ employeeId, displayName: employeeId, roles: ['employee'], permissions: [] })
+    if (String(input) === '/api/bookings' && !options?.method) return Response.json([])
+    return fallback(input, options)
+  }
+  render(<MemoryRouter initialEntries={[`/availability?room=${roomId}&date=${date}`]}><App /></MemoryRouter>)
+  const dialog = await reviewSeries()
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm series' }))
+  await dialog.findByText(/Confirmation is uncertain/)
+  fireEvent.click(dialog.getByRole('link', { name: 'My bookings' }))
+  await screen.findByRole('button', { name: 'Retry confirmation' })
+  employeeId = 'employee-two'
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+  try {
+    fireEvent(document, new dom.window.Event('visibilitychange'))
+    await waitFor(() => assert.equal(screen.queryByRole('button', { name: 'Retry confirmation' }), null))
+    await screen.findByRole('button', { name: 'Employee account' })
+  } finally {
+    Reflect.deleteProperty(document, 'visibilityState')
+  }
+})
+
+
+test('a definitive confirmation rejection unlocks the draft without another write', async () => {
+  for (const [status, code] of [[400, 'INVALID_BOOKING'], [403, 'INVALID_ORIGIN'], [409, 'IDEMPOTENCY_CONFLICT']] as const) {
+    let attempts = 0
+    seriesApi(async () => {
+      attempts++
+      return Response.json({ code, message: 'Request rejected.' }, { status })
+    })
+    showAgenda()
+    const dialog = await reviewSeries()
+    fireEvent.click(dialog.getByRole('button', { name: 'Confirm series' }))
+    await dialog.findByRole('alert')
+    assert.equal(dialog.queryByRole('button', { name: 'Retry confirmation' }), null)
+    assert.ok(dialog.getByRole('button', { name: 'Preview dates' }))
+    assert.equal(attempts, 1)
+    cleanup()
+  }
+})
+
+test('a rejected retry after navigation reports the expired preview in the workspace', async () => {
+  let attempts = 0
+  seriesApi(async () => {
+    if (++attempts === 1) throw new Error('Lost response')
+    return Response.json({ code: 'PREVIEW_EXPIRED', message: 'Preview expired. Request a new preview.' }, { status: 409 })
+  })
+  const fallback = globalThis.fetch
+  globalThis.fetch = async (input, options) => String(input) === '/api/bookings' && !options?.method
+    ? Response.json([]) : fallback(input, options)
+  render(<MemoryRouter initialEntries={[`/availability?room=${roomId}&date=${date}`]}><App /></MemoryRouter>)
+  const dialog = await reviewSeries()
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm series' }))
+  await dialog.findByText(/Confirmation is uncertain/)
+  fireEvent.click(dialog.getByRole('link', { name: 'My bookings' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry confirmation' }))
+  await screen.findByText('Preview expired. Request a new preview.')
+  assert.equal(screen.queryByRole('button', { name: 'Retry confirmation' }), null)
+  assert.equal(attempts, 2)
 })

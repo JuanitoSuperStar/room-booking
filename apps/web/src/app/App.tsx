@@ -6,6 +6,7 @@ import { RoomReports } from '../features/reports/RoomReports'
 import { AdminRooms } from '../features/rooms-admin/AdminRooms'
 import { RoomAvailability, type AvailabilityMemory } from '../features/availability/RoomAvailability'
 import { Dashboard } from '../features/dashboard/Dashboard'
+import { SeriesRecovery, useSeriesConfirmation } from '../features/bookings/SeriesConfirmation'
 import { MyBookings } from '../features/bookings/MyBookings'
 import { Notifications } from '../features/notifications/Notifications'
 import { NotificationsProvider, useNotifications } from '../features/notifications/NotificationsProvider'
@@ -35,17 +36,19 @@ function ProtectedWorkspace({ identity, status, checkingSession, appearance, onA
   onPermissionDenied: () => void
 }) {
   const { refresh } = useNotifications()
+  const series = useSeriesConfirmation(onSessionExpired, refresh)
   const availability = useRef<AvailabilityMemory | null>(null)
   const adminVisible = !!useMatch('/admin/users')
   const scheduleVisible = !!useMatch('/admin/rooms/:roomId/schedule')
   const roomsVisible = !!useMatch('/admin/rooms') || scheduleVisible
   return (
     <WorkspaceShell identity={identity} status={status} appearance={appearance} onAppearance={onAppearance}>
+      <SeriesRecovery series={series} />
       <Routes>
         <Route path="/" element={<HomeRedirect />} />
         <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
         <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
-        <Route path="/availability" element={<RoomAvailability memory={availability} onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
+        <Route path="/availability" element={<RoomAvailability series={series} memory={availability} onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/notifications" element={<Notifications onSessionExpired={onSessionExpired} />} />
         <Route path="/admin/bookings" element={<></>} />
         <Route path="/admin/reports" element={canReadReports(identity)

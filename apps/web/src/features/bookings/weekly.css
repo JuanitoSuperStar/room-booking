@@ -59,3 +59,36 @@
     grid-template-columns: 1fr;
   }
 }
+
+.workspace-content > .series-recovery {
+  margin: 1rem auto;
+  padding: 1rem;
+  max-width: 700px;
+}
+
+.workspace-shell:has(.app-dialog[open]) .workspace-content > .series-recovery {
+  display: none;
+}
+
+.series-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .8rem;
+  align-items: center;
+}
+
+.series-recovery p {
+  flex-basis: 100%;
+}
+
+.weekly-booking .dialog-actions > span {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+@media (max-width: 799px) {
+  .workspace .weekly-booking .dialog-actions > span {
+    order: -1;
+    flex-basis: 100%;
+  }
+}
