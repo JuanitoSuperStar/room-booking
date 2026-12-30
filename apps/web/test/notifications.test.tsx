@@ -407,3 +407,18 @@ test('one series summary presents selected dates and marks the group read', asyn
   await within(row).findByText('Read')
   assert.deepEqual(state.patches, ['/api/notifications/' + id + '/read'])
 })
+
+test('a cancellation summary shows each final room and date in a single inbox entry', async () => {
+  mockApi({ initial: [{
+    id: '8f67f1fc-77ea-414f-abad-31c0820cfddb', seriesId: '7f67f1fc-77ea-414f-abad-31c0820cfddb',
+    type: 'SERIES_CANCELED', count: 2, createdAt: confirmation.createdAt, readAt: null,
+    occurrences: [
+      { roomName: 'Andes', date: '2030-01-07', startTime: '10:00', endTime: '11:00' },
+      { roomName: 'Sajama', date: '2030-01-22', startTime: '11:00', endTime: '11:30' },
+    ],
+  }] })
+  show()
+  await screen.findByRole('heading', { name: 'Booking series canceled' })
+  const row = within(await screen.findByRole('list')).getByRole('listitem')
+  assert.match(row.textContent!, /2 bookings.*Andes.*January 7, 2030.*Sajama.*January 22, 2030.*11:00–11:30/)
+})

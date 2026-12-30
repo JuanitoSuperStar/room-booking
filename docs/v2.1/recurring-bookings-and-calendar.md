@@ -65,7 +65,7 @@ Under the same room lock as [schedule changes](../api/room-schedules.md), check 
 
 ### Confirmation rollout
 
-The confirmation endpoint defaults to 503. Use `BOOKING_SERIES_ENABLED=true` only in isolated verification until series lifecycle operations and deployment checks are complete. Preview remains available. Apply migrations through 0021 and refresh runtime grants before verification. The group record stores the original confirmation time, dates, count, linked event versions and eligible recipient revision. Individual reminders still use the existing delivery queue.
+The confirmation endpoint defaults to 503. Use `BOOKING_SERIES_ENABLED=true` only in isolated verification until series lifecycle operations and deployment checks are complete. Preview remains available. Apply migrations through 0022 and refresh runtime grants before verification. The group record stores the original confirmation time, dates, count, linked event versions and eligible recipient revision. Individual reminders still use the existing delivery queue.
 
 Expired and consumed previews retain only an opaque ID, owner and expiration for up to 24 hours after expiry. During that window the owner receives `PREVIEW_EXPIRED` for a new operation. Unknown, foreign and older references return the same 404. Scheduled cleanup removes obsolete markers. Successful receipts remain replayable independently of preview retention.
 
@@ -119,7 +119,7 @@ The earliest original booking event anchors one email job. Links to the other me
 
 Migration 0021 preserves group records and links from 0020. It queues only stored eligible intents, using the original creation time. Old intents outside their 24-hour window expire. Changed recipient bindings and disabled confirmations suppress delivery. For 0020 groups, any explicit preference row also suppresses delivery because that release kept no consent history. This prevents an opt-out followed by an opt-in from reviving an old intent. The inbox remains available. Default preferences without a row retain eligible intents. New 0021 groups use current preferences at confirmation and dispatch. The unique anchor prevents a second job for the same group. Existing standalone jobs and their history are preserved.
 
-Keep confirmation disabled during rollout. Pause writers and workers, upgrade the database, refresh grants and deploy compatible API, web and mail readers together. Run the PostgreSQL delivery suite with the worker stopped, then restart the worker and verify the isolated Keycloak and Mailpit flow with `BOOKING_SERIES_ENABLED=true` in the API and test environment. The live test verifies one owner message after replay and no omitted dates or private title. Bulk cancellation, grouped cancellation ordering, exception handling, calendar export and the employee series workspace require separate verification before release.
+Keep confirmation disabled during rollout. Pause writers and workers, upgrade the database, refresh grants and deploy compatible API, web and mail readers together. Run the PostgreSQL delivery suite with the worker stopped, then restart the worker and verify the isolated Keycloak and Mailpit flow with `BOOKING_SERIES_ENABLED=true` in the API and test environment. The live test verifies one owner message after replay and no omitted dates or private title. Migration 0022 adds individual exceptions and grouped cancellation. Verify the ordering and recovery cases below before release. Calendar export and the employee series workspace remain separate work.
 
 ## Exceptions and cancellation
 
@@ -138,6 +138,37 @@ Use the existing individual move and [cancellation](../api/manage-bookings.md) e
 Recheck owner, revision, versions and the complete target set against the database clock. Return 409 `PREVIEW_CHANGED` if a member moved, started or was canceled since preview. Require another review. On success return 200 with the new revision and canceled IDs. Apply every cancellation and its effects in one transaction.
 
 Use a common lock order for ordinary, bulk and administrative writes. After any operation-key lock, lock affected rooms in stable ID order, then the series and member bookings in stable ID order. Recheck the discovered room set after locking. If membership or destination changed, restart with the correct set or return a conflict. Never acquire a newly discovered room out of order. Preserve schedule impact checks and retry transient transaction failures without duplicating effects.
+
+### Cancellation in 0022
+
+The owner detail response contains the original pattern, original room label, revision and entries ordered by original start. Each entry includes the original instant and date, an exclusion flag and the current booking or null for an omission. A move or individual cancellation updates the series revision once. A retry does not increment it again.
+
+Cancellation previews are private to the series. The preview target list includes each current booking ID, version, room and UTC interval. The five-minute clock starts when the preview is stored. Expired or consumed previews retain their series scope but discard target details. Cleanup removes the remaining marker after 24 hours. A cancellation preview cannot confirm a new series or cancel another one. Foreign and unknown resources return 404. A stale target or revision returns `PREVIEW_CHANGED`. A matching successful receipt remains replayable after cleanup.
+
+The grouped cancellation summary contains the affected current intervals, not the original dates of moved bookings. It suppresses each individual cancellation email and inbox entry while retaining member history. The worker checks preceding email jobs across every member, including the original confirmation and individual changes. The cancellation's 24-hour deadline starts at the original operation, independent of other jobs.
+
+```mermaid
+flowchart TD
+  A[Read owned series] --> B[Preview uncanceled future bookings]
+  B --> C[Submit preview and operation key]
+  C --> D{Owner receipt}
+  D -->|Exact retry| E[Return saved canceled IDs and revision]
+  D -->|Different payload| F[Reject key conflict]
+  D -->|New operation| G[Lock preview, ordered rooms, series and members]
+  G --> H{Expiry, revision and targets still valid?}
+  H -->|No| I[Rollback and request fresh preview]
+  H -->|Yes| J[Cancel all targets and append member events]
+  J --> K[Suppress reminders and group inbox and eligible email]
+  K --> L[Advance revision once and commit receipt]
+  L --> E
+  L --> M{Earlier member email within its deadline?}
+  M -->|Yes| N[Wait without extending cancellation deadline]
+  N --> M
+  M -->|No| O[Recheck eligibility and send in order]
+  N -->|Cancellation expired| P[Expire unsent group]
+```
+
+For isolated validation, enable series writes only in the test API and runner. Run the database tests with delivery stopped. Restart delivery in Mailpit mode and run the grouped cancellation live test. It holds the moved member's job, confirms cancellation while that job is pending and verifies delivery order after release. Separately verify a real SMTP outage, uncertain delivery and recovery before enabling production writes.
 
 ## Notifications and delivery
 

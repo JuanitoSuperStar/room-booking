@@ -3,6 +3,10 @@ import { normalizeEmail } from '../auth/email-address'
 
 type Interval = { roomName: string; date: string; startTime: string; endTime: string }
 export type BookingEvent = {
+  type: 'SERIES_CANCELED'
+  count: number
+  occurrences: Interval[]
+} | {
   type: 'SERIES_CONFIRMED'
   roomName: string
   dates: string[]
@@ -25,10 +29,12 @@ function interval(snapshot: Interval) {
 }
 
 export function bookingMessage(event: BookingEvent, origin: string) {
-  if (event.type === 'SERIES_CONFIRMED') {
-    const lines = event.dates.map(date => interval({ ...event, date }))
+  if (event.type === 'SERIES_CONFIRMED' || event.type === 'SERIES_CANCELED') {
+    const lines = event.type === 'SERIES_CONFIRMED'
+      ? event.dates.map(date => interval({ ...event, date }))
+      : event.occurrences.map(interval)
     return {
-      subject: 'Booking series confirmed',
+      subject: event.type === 'SERIES_CONFIRMED' ? 'Booking series confirmed' : 'Booking series canceled',
       text: `${event.count} bookings (Bolivia time)
 ${lines.join('\n')}
 

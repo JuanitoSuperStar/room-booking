@@ -7,7 +7,7 @@ import { notificationError } from './notification-errors'
 type Notification = {
   id: string
   bookingId: string | null
-  type: 'SERIES_CONFIRMED' | 'BOOKING_CONFIRMED' | 'BOOKING_CANCELED' | 'BOOKING_RESCHEDULED'
+  type: 'SERIES_CANCELED' | 'SERIES_CONFIRMED' | 'BOOKING_CONFIRMED' | 'BOOKING_CANCELED' | 'BOOKING_RESCHEDULED'
   createdAt: Date
   readAt: Date | null
   snapshot: Record<string, unknown>

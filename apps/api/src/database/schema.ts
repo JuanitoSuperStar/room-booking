@@ -253,6 +253,29 @@ export const seriesConfirmationEvents = pgTable('series_confirmation_events', {
   eventVersion: integer('event_version').notNull(),
 }, table => [index('series_confirmation_events_series').on(table.seriesId), check('series_confirmation_events_event_version_check', sql`${table.eventVersion}=1`)])
 
+export const seriesCancelPreviews = pgTable('series_cancel_previews', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  seriesId: uuid('series_id').notNull().references(() => bookingSeries.id),
+  revision: integer('revision').notNull(),
+  targets: jsonb('targets'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, table => [index('series_cancel_previews_expiry').on(table.expiresAt)])
+
+export const seriesCancellations = pgTable('series_cancellations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  seriesId: uuid('series_id').notNull().references(() => bookingSeries.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  readAt: timestamp('read_at', { withTimezone: true }),
+  emailEventId: uuid('email_event_id').unique().references(() => bookingEvents.id),
+})
+
+export const seriesCancellationEvents = pgTable('series_cancellation_events', {
+  cancellationId: uuid('cancellation_id').notNull().references(() => seriesCancellations.id),
+  bookingId: uuid('booking_id').primaryKey().references(() => bookings.id),
+  eventVersion: integer('event_version').notNull(),
+  eventId: uuid('event_id').unique().references(() => bookingEvents.id),
+}, table => [index('series_cancel_events_group').on(table.cancellationId)])
+
 export const notifications = pgTable(
   'notifications',
   {

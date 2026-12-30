@@ -16,7 +16,7 @@ function domainFailure(error: unknown): BookingErrorCode | undefined {
   if (databaseError(error, 'P0001') && error instanceof Error) {
     switch (error.message) {
       case 'STALE_BOOKING': case 'BOOKING_STARTED': case 'BOOKING_NOT_FOUND': case 'ACTION_UNAVAILABLE': case 'IDEMPOTENCY_CONFLICT':
-      case 'PREVIEW_NOT_FOUND': case 'PREVIEW_EXPIRED':
+      case 'SERIES_NOT_FOUND': case 'PREVIEW_NOT_FOUND': case 'PREVIEW_EXPIRED': case 'PREVIEW_CHANGED':
       case 'INVALID_BOOKING': case 'ROOM_NOT_FOUND': case 'ROOM_CLOSED': case 'ROOM_INACTIVE': case 'AUTHENTICATION_REQUIRED':
         return error.message
     }
@@ -49,6 +49,18 @@ export class BookingsRepository implements OnModuleInit, OnApplicationShutdown {
         }
       }
     }
+  }
+
+  seriesDetail(actor: SessionActor, seriesId: string) {
+    return this.read(actor, 'SELECT public.employee_series_detail($1,$2) AS data', [seriesId], 'SERIES_NOT_FOUND')
+  }
+
+  cancelPreview(actor: SessionActor, seriesId: string) {
+    return this.read(actor, 'SELECT public.preview_series_cancellation($1,$2) AS data', [seriesId])
+  }
+
+  cancelSeries(actor: SessionActor, key: string, seriesId: string, previewId: string) {
+    return this.read(actor, 'SELECT public.cancel_booking_series($1,$2,$3,$4) AS data', [key, seriesId, previewId])
   }
 
   async confirm(actor: SessionActor, key: string, input: { previewId: string; excludedDates: string[] }) {
@@ -106,10 +118,10 @@ export class BookingsRepository implements OnModuleInit, OnApplicationShutdown {
     }, true))
   }
 
-  private read(actor: SessionActor, query: string, params: unknown[]) {
+  private read(actor: SessionActor, query: string, params: unknown[], missing: BookingErrorCode = 'BOOKING_NOT_FOUND') {
     return this.transaction(() => withActorTransaction(this.pool, actor, () => bookingError('AUTHENTICATION_REQUIRED'), async client => {
       const { rows } = await client.query(query, [actor, ...params])
-      if (!rows[0].data) throw bookingError('BOOKING_NOT_FOUND')
+      if (!rows[0].data) throw bookingError(missing)
       return rows[0].data
     }, true))
   }

@@ -155,6 +155,13 @@
       "when": 1798486428803,
       "tag": "0021_series_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798486428804,
+      "tag": "0022_series_cancellation",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common'
 
 const bookingErrors = {
+  SERIES_NOT_FOUND: { status: 404, message: 'Booking series not found.' },
   PREVIEW_NOT_FOUND: { status: 404, message: 'Preview not found.' },
   PREVIEW_EXPIRED: { status: 409, message: 'This preview has expired. Request a new preview.' },
   PREVIEW_CHANGED: { status: 409, message: 'Availability changed. Request a new preview.' },

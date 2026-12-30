@@ -50,7 +50,10 @@ export function ApiCalendar() {
 export function ApiHistory(kind: 'history' | 'rooms' | 'detail') {
   const detail = kind === 'detail', rooms = kind === 'rooms'
   const path = detail ? row.id : rooms ? 'history/rooms' : 'history?status=completed&page=1&pageSize=20'
-  const schema: SchemaObject = detail ? dto({ ...item, currentRoomName: string, events: { type: 'array', items: event } })
+  const schema: SchemaObject = detail ? {
+    ...dto({ ...item, currentRoomName: string, events: { type: 'array', items: event } }),
+    properties: { ...item, currentRoomName: string, events: { type: 'array', items: event }, seriesId: uuid, originalStart: timestamp },
+  }
     : rooms ? { type: 'array', items: dto({ id: string, name: string }) }
     : dto({ items: { type: 'array', items: dto(item) }, page: number, pageSize: number, total: number })
   const result = detail ? { ...row, currentRoomName: 'Andes North', events: [{ version: 1, type: 'BOOKING_CONFIRMED',
@@ -95,5 +98,36 @@ export function ApiReschedule() {
     ApiResponse({ status: 409, ...responseErrors(['STALE_BOOKING', 'ACTION_UNAVAILABLE', 'BOOKING_STARTED', 'ROOM_INACTIVE',
       'ROOM_CLOSED', 'BOOKING_CONFLICT', 'IDEMPOTENCY_CONFLICT'], 'The request conflicts with current state.') }),
     ApiResponse({ status: 503, ...responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Retry with the original key.') }),
+  )
+}
+
+export function ApiSeriesOperation(kind: 'detail' | 'cancel-preview' | 'cancel') {
+  const detail = kind === 'detail'
+  const preview = kind === 'cancel-preview'
+  const result = detail ? dto({
+    seriesId: uuid, revision: number, roomName: string,
+    pattern: dto({ roomId: string, firstDate: date, endDate: date, startTime: string, durationMinutes: number, title: nullable }),
+    entries: { type: 'array', items: dto({ originalStart: timestamp, originalDate: date,
+      excluded: { type: 'boolean' }, booking: { ...dto(item), nullable: true } }) },
+  }) : preview ? dto({
+    previewId: uuid, expiresAt: timestamp, revision: number,
+    targets: { type: 'array', items: dto({ bookingId: uuid, version: number, roomId: string, roomName: string,
+      startsAt: timestamp, endsAt: timestamp }) },
+  }) : dto({ seriesId: uuid, revision: number, canceledIds: { type: 'array', items: uuid } })
+  return applyDecorators(
+    ApiOperation({ summary: detail ? 'Read an owned series' : preview ? 'Preview future cancellations' : 'Cancel future series members atomically' }),
+    ApiParam({ name: 'seriesId', schema: uuid }),
+    ...(detail ? [] : [
+      ApiHeader({ name: 'Origin', required: true }),
+      ApiBody({ schema: { ...dto(preview ? {} : { previewId: uuid }), additionalProperties: false } }),
+    ]),
+    ...(kind === 'cancel' ? [ApiHeader({ name: 'Idempotency-Key', required: true, schema: uuid })] : []),
+    ApiResponse({ status: 200, description: 'Private result.', schema: result }),
+    ApiResponse({ status: 400, ...responseError('INVALID_BOOKING', 'Invalid request.') }),
+    ApiResponse({ status: 401, ...responseError('AUTHENTICATION_REQUIRED', 'Sign in to continue.') }),
+    ApiResponse({ status: 403, ...responseError('INVALID_ORIGIN', 'Invalid origin.') }),
+    ApiResponse({ status: 404, ...responseErrors(['SERIES_NOT_FOUND', 'PREVIEW_NOT_FOUND'], 'Unknown or foreign resource.') }),
+    ApiResponse({ status: 409, ...responseErrors(['ACTION_UNAVAILABLE', 'PREVIEW_EXPIRED', 'PREVIEW_CHANGED', 'IDEMPOTENCY_CONFLICT'], 'Cancellation conflict.') }),
+    ApiResponse({ status: 503, ...responseErrors(['IDENTITY_UNAVAILABLE', 'TEMPORARILY_UNAVAILABLE'], 'Identity or database unavailable.') }),
   )
 }

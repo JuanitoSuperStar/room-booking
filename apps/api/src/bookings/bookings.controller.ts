@@ -7,7 +7,7 @@ import { parseBooking, parseBookingId, parseHistory, parseReschedule, parseSerie
 import { BookingsRepository } from './bookings.repository'
 import { bookingError } from './booking-errors'
 import { bookingCalendar } from './calendar'
-import { ApiCalendar, ApiHistory, ApiReschedule } from './history-openapi'
+import { ApiCalendar, ApiHistory, ApiReschedule, ApiSeriesOperation } from './history-openapi'
 import { ApiCancelBooking, ApiCreateBooking, ApiListBookings, ApiSeriesConfirmation, ApiSeriesPreview } from './bookings-openapi'
 
 function operationKey(req: Request) {
@@ -87,6 +87,30 @@ export class BookingsController {
 @Controller('booking-series')
 export class BookingSeriesController {
   constructor(private readonly bookings: BookingsRepository) {}
+
+  @Get(':seriesId')
+  @ApiSeriesOperation('detail')
+  detail(@Req() req: Request, @Param('seriesId') id: string) {
+    return this.bookings.seriesDetail(req.roomBookingActor!, parseBookingId(id))
+  }
+
+  @Post(':seriesId/cancel-preview')
+  @HttpCode(200)
+  @ApiSeriesOperation('cancel-preview')
+  cancelPreview(@Req() req: Request, @Param('seriesId') id: string, @Body() body: unknown) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) throw bookingError('INVALID_BOOKING')
+    return this.bookings.cancelPreview(req.roomBookingActor!, parseBookingId(id))
+  }
+
+  @Post(':seriesId/cancel')
+  @HttpCode(200)
+  @ApiSeriesOperation('cancel')
+  cancel(@Req() req: Request, @Param('seriesId') id: string, @Body() body: unknown) {
+    if (process.env.BOOKING_SERIES_ENABLED !== 'true') throw bookingError('TEMPORARILY_UNAVAILABLE')
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1 ||
+        !('previewId' in body) || typeof body.previewId !== 'string') throw bookingError('INVALID_BOOKING')
+    return this.bookings.cancelSeries(req.roomBookingActor!, operationKey(req), parseBookingId(id), parseBookingId(body.previewId))
+  }
 
   @Post()
   @ApiSeriesConfirmation()

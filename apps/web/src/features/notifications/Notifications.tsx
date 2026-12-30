@@ -17,11 +17,13 @@ function NotificationRow({ item, busy, onRead }: {
 }) {
   const Icon = item.type === 'BOOKING_CONFIRMED' || item.type === 'SERIES_CONFIRMED' ? CalendarCheck : item.type === 'BOOKING_RESCHEDULED' ? CalendarClock : CalendarX
   const title = notificationTitle(item)
-  const previous = item.type === 'SERIES_CONFIRMED' ? undefined : item.previous
-  const dates = item.type === 'SERIES_CONFIRMED'
-    ? `${item.count} bookings · ${item.dates.map(bookingDateLabel).join(', ')}`
-    : bookingDateLabel(item.date)
-  const details = `${item.roomName} · ${dates} · ${item.startTime}–${item.endTime}`
+  const previous = 'previous' in item ? item.previous : undefined
+  const details = item.type === 'SERIES_CANCELED'
+    ? `${item.count} bookings · ${item.occurrences.map(entry =>
+      `${entry.roomName} · ${bookingDateLabel(entry.date)} · ${entry.startTime}–${entry.endTime}`).join(' / ')}`
+    : `${item.roomName} · ${item.type === 'SERIES_CONFIRMED'
+      ? `${item.count} bookings · ${item.dates.map(bookingDateLabel).join(', ')}`
+      : bookingDateLabel(item.date)} · ${item.startTime}–${item.endTime}`
   return (
     <li className="notification-row" data-unread={item.readAt === null}>
       <span className="notification-icon" data-type={item.type}><Icon aria-hidden="true" /></span>
