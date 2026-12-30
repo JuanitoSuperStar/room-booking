@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { dateLabel, SessionExpired, type Availability } from '../availability/availability'
+import { SeriesRecovery, type SeriesConfirmation } from './SeriesConfirmation'
 import { Dialog } from '../../shared/ui/Dialog'
 import { BookingRequestError, bookingDateLabel, previewWeekly, weeklyDates, type WeeklyPreview, canReserve, createBooking, durations, timeAfter, type Booking, type BookingTarget, type Duration } from './booking'
 
-export function BookingDialog({ target, schedule, loading, failed, onClose, onRefresh, onConfirmed, onSessionExpired, fallbackFocusRef }: {
+export function BookingDialog({ series, target, schedule, loading, failed, onClose, onRefresh, onConfirmed, onSessionExpired, fallbackFocusRef }: {
+  series: SeriesConfirmation
   target: BookingTarget
   schedule?: Availability
   loading: boolean
@@ -20,20 +22,41 @@ export function BookingDialog({ target, schedule, loading, failed, onClose, onRe
   const [weekly, setWeekly] = useState(false)
   const [endDate, setEndDate] = useState(target.date)
   const [preview, setPreview] = useState<WeeklyPreview>()
+  const [excluded, setExcluded] = useState<string[]>([])
+  const [review, setReview] = useState(false)
+  const [changes, setChanges] = useState<string[]>([])
+  const previous = useRef<WeeklyPreview | undefined>(undefined)
+  const focus = useRef<HTMLDivElement>(null)
+  const mounted = useRef(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const request = useRef<AbortController | null>(null)
 
-  useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      request.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
-    if (!preview) return
+    if (review) focus.current?.focus()
+    else if (preview && changes.length) {
+      document.getElementById('exclude-' + changes[0])?.focus()
+    }
+  }, [review, preview, changes])
+
+  useEffect(() => {
+    if (!preview || series.pending) return
     const timer = setTimeout(() => {
+      previous.current = preview
       setPreview(undefined)
+      setReview(false)
       setError('Preview expired. Refresh to check availability again.')
     }, Math.max(0, Date.parse(preview.expiresAt) - Date.now()))
     return () => clearTimeout(timer)
-  }, [preview])
+  }, [preview, series.pending])
 
   function resetPreview() {
     request.current?.abort()
@@ -41,6 +64,10 @@ export function BookingDialog({ target, schedule, loading, failed, onClose, onRe
     setSubmitting(false)
     setPreview(undefined)
     setError('')
+    setExcluded([])
+    setChanges([])
+    setReview(false)
+    previous.current = undefined
   }
 
   const slots = schedule?.slots ?? []
@@ -52,9 +79,38 @@ export function BookingDialog({ target, schedule, loading, failed, onClose, onRe
   const containsStart = slots.some(slot => slot.startTime === startTime)
   const waiting = submitting || (!weekly && loading)
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!valid || waiting || (!weekly && failed) || request.current) return
+  const selected = preview?.dates.filter(item => !excluded.includes(item.date)) ?? []
+  const canReview = selected.length > 0 && selected.every(item => item.status === 'available')
+
+  function confirmSeries() {
+    if (!preview || !review || !canReview || series.pending || Date.parse(preview.expiresAt) <= Date.now()) return
+    series.send({
+      operation: {
+        key: crypto.randomUUID(),
+        body: { previewId: preview.previewId, excludedDates: [...excluded].sort() },
+        selected: selected.map(item => item.date),
+      },
+      onSuccess: () => {
+        if (!mounted.current) return
+        onClose()
+        onRefresh()
+      },
+      onRejected: cause => {
+        if (!mounted.current) return false
+        previous.current = preview
+        setPreview(undefined)
+        setReview(false)
+        setChanges(cause.changedDates)
+        setError(cause.message)
+        if (cause.code === 'PREVIEW_CHANGED') void submit(undefined, cause.changedDates)
+        return true
+      },
+    })
+  }
+
+  async function submit(event?: FormEvent<HTMLFormElement>, changedDates: string[] = changes) {
+    event?.preventDefault()
+    if ((event && (series.pending || review)) || !valid || waiting || (!weekly && failed) || request.current) return
     const controller = new AbortController()
     request.current = controller
     setSubmitting(true)
@@ -68,9 +124,17 @@ export function BookingDialog({ target, schedule, loading, failed, onClose, onRe
         ...(title.trim() ? { title: title.trim() } : {}),
       }
       if (weekly) {
+        previous.current = preview ?? previous.current
         setPreview(undefined)
         const result = await previewWeekly(booking, endDate, controller.signal)
-        if (!controller.signal.aborted) setPreview(result)
+        if (!controller.signal.aborted) {
+          const changed = result.dates.filter((item, i) =>
+            changedDates.includes(item.date) || previous.current && previous.current.dates[i]?.status !== item.status)
+          setChanges(changed.map(item => item.date))
+          setPreview(result)
+          if (changed.length) setError('Availability changed. Review the updated dates before confirming.')
+          previous.current = undefined
+        }
         return
       }
       const confirmed = await createBooking(booking, controller.signal)
@@ -105,9 +169,17 @@ export function BookingDialog({ target, schedule, loading, failed, onClose, onRe
 
   return (
     <Dialog open title={`Book ${target.roomName}`} onClose={onClose} closeDisabled={submitting && !weekly} fallbackFocusRef={fallbackFocusRef}>
-      <form onSubmit={submit} className={weekly ? 'weekly-booking' : undefined}>
+      {series.pending ? <div className="dialog-body">
+        <SeriesRecovery series={series} onLeave={onClose} />
+        <button type="button" className="quiet" onClick={onClose}>Close</button>
+      </div> : <form onSubmit={event => void submit(event)} className={weekly ? 'weekly-booking' : undefined}>
         <div className="dialog-body booking-form">
-          <div className="booking-pattern">
+          {review ? <div className="booking-pattern" ref={focus} tabIndex={-1}>
+            <h3>Review weekly bookings</h3>
+            <p>{target.roomName} · {startTime}–{timeAfter(startTime, duration)} · Bolivia time</p>
+            {title.trim() && <p>{title.trim()}</p>}
+            <p>{selected.length} selected · {excluded.length} excluded</p>
+          </div> : <div className="booking-pattern">
             <p className="muted">{dateLabel(target.date)} · Bolivia time</p>
             <label className="repeat-weekly">
               <input type="checkbox" checked={weekly} disabled={submitting && !weekly} onChange={event => {
@@ -151,25 +223,39 @@ export function BookingDialog({ target, schedule, loading, failed, onClose, onRe
             {!weekly && !loading && !failed && !valid && <p className="muted" role="status">Choose an available start time and duration.</p>}
             {weekly && !valid && <p role="status">Choose a valid time and an end date for up to 12 weekly bookings.</p>}
             {error && <p className="booking-error" role="alert">{error}</p>}
-          </div>
+          </div>}
           {weekly && <section className="weekly-dates" aria-label="Weekly availability">
-            <p>Preview only. No bookings are held.</p>
+            <p>{review ? 'Only the selected dates will be booked.' : 'Preview only. No bookings are held.'}</p>
+            {!review && <p className="muted">After a reload, check My bookings before starting another series.</p>}
             <p role="status">{preview
               ? `${preview.dates.filter(item => item.status === 'available').length} of ${preview.dates.length} dates available`
               : `${dates.length} weekly dates`}</p>
             {preview && <ul>{preview.dates.map(item => <li key={item.date}>
-              <span>{bookingDateLabel(item.date)}</span>
-              <strong>{item.status === 'available' ? 'Available' : item.status === 'closed' ? 'Room closed' : 'Occupied'}</strong>
+              {review ? <span>{bookingDateLabel(item.date)} · {excluded.includes(item.date) ? 'Excluded' : 'Selected'}</span>
+                : <label className="repeat-weekly">
+                  <input type="checkbox" id={'exclude-' + item.date} checked={excluded.includes(item.date)}
+                    onChange={event => setExcluded(event.target.checked
+                      ? [...excluded, item.date] : excluded.filter(date => date !== item.date))} />
+                  <span>Exclude {bookingDateLabel(item.date)} · <strong>{item.status === 'available' ? 'Available' : item.status === 'closed' ? 'Room closed' : 'Occupied'}</strong>
+                    {changes.includes(item.date) && ' · Changed'}</span>
+                </label>}
             </li>)}</ul>}
           </section>}
         </div>
         <div className="dialog-actions">
-          <button className="quiet" type="button" disabled={submitting && !weekly} onClick={onClose}>Back</button>
-          <button className="primary" type="submit" disabled={!valid || waiting || (!weekly && failed)}>
-            {weekly ? submitting ? 'Checking…' : preview ? 'Refresh preview' : 'Preview dates'
-              : submitting ? 'Confirming…' : 'Confirm booking'}</button>
+          <button className="quiet" type="button" disabled={submitting && !weekly}
+            onClick={review ? () => setReview(false) : onClose}>{review ? 'Edit dates' : 'Back'}</button>
+          {weekly && preview && <span role="status">{selected.length} selected</span>}
+          {review ? <button type="button" className="primary" onClick={confirmSeries}>Confirm series</button> : <>
+            <button className="primary" type="submit" disabled={!valid || waiting || (!weekly && failed)}>
+              {weekly ? submitting ? 'Checking…' : preview ? 'Refresh preview' : 'Preview dates'
+                : submitting ? 'Confirming…' : 'Confirm booking'}
+            </button>
+            {weekly && preview && <button type="button" className="primary" disabled={!canReview}
+              onClick={() => setReview(true)}>Review dates</button>}
+          </>}
         </div>
-      </form>
+      </form>}
     </Dialog>
   )
 }

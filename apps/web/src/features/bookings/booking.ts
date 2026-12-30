@@ -36,7 +36,7 @@ export function canReserve(schedule: Availability | undefined, startTime: string
 }
 
 export class BookingRequestError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly changedDates: string[] = []) {
     super(message)
   }
 }
@@ -49,7 +49,10 @@ export function weeklyDates(first: string, end: string) {
     new Date(Date.parse(first) + index * 7 * 86400000).toISOString().slice(0, 10))
 }
 
+const identifier = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
 export type WeeklyPreview = {
+  previewId: string
   expiresAt: string
   dates: { date: string; status: 'available' | 'closed' | 'occupied' }[]
 }
@@ -62,12 +65,37 @@ export async function previewWeekly({ date, ...booking }: BookingRequest, endDat
   if (response.status !== 200) return bookingFailure(response, 'Unable to preview the series.')
   const result: WeeklyPreview = await response.json()
   const dates = weeklyDates(date, endDate)
-  if (!Number.isFinite(Date.parse(result.expiresAt)) || !Array.isArray(result.dates) ||
+  if (!identifier.test(result.previewId) || !Number.isFinite(Date.parse(result.expiresAt)) || !Array.isArray(result.dates) ||
       result.dates.length !== dates.length || result.dates.some((item, i) =>
         item.date !== dates[i] || !['available', 'closed', 'occupied'].includes(item.status))) {
     throw new Error('Invalid preview')
   }
   return result
+}
+
+export type SeriesOperation = {
+  key: string
+  body: { previewId: string; excludedDates: string[] }
+  selected: string[]
+}
+
+export async function confirmWeekly(operation: SeriesOperation, signal: AbortSignal) {
+  const response = await fetch('/api/booking-series', {
+    method: 'POST', cache: 'no-store', signal,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': operation.key },
+    body: JSON.stringify(operation.body),
+  })
+  if (response.status !== 201) return bookingFailure(response, 'Unable to confirm the series.')
+  const receipt = await response.json()
+  if (!identifier.test(receipt.seriesId) || receipt.revision !== 1 ||
+      !Array.isArray(receipt.excludedDates) || receipt.excludedDates.length !== operation.body.excludedDates.length ||
+      receipt.excludedDates.some((date: string, i: number) => date !== operation.body.excludedDates[i]) ||
+      !Array.isArray(receipt.bookings) || receipt.bookings.length !== operation.selected.length ||
+      receipt.bookings.some((item: { bookingId: string; originalDate: string }, i: number) =>
+        !identifier.test(item.bookingId) || item.originalDate !== operation.selected[i]) ||
+      new Set(receipt.bookings.map((item: { bookingId: string }) => item.bookingId)).size !== receipt.bookings.length) {
+    throw new Error('Invalid series receipt')
+  }
 }
 
 export async function createBooking(booking: BookingRequest, signal: AbortSignal): Promise<Booking> {
@@ -107,7 +135,8 @@ async function bookingFailure(response: Response, fallback: string): Promise<nev
   const error = await response.json().catch(() => null)
   if (response.status >= 400 && response.status < 500 &&
       typeof error?.code === 'string' && typeof error?.message === 'string') {
-    throw new BookingRequestError(response.status, error.code, error.message)
+    const changedDates = Array.isArray(error.changes) ? error.changes.map((item: { date: string }) => item?.date) : []
+    throw new BookingRequestError(response.status, error.code, error.message, changedDates)
   }
   throw new Error(fallback)
 }

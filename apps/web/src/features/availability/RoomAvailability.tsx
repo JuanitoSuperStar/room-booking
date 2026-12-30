@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { dateLabel, effectiveWindows, isCalendarDate, moveDate, officeDate, roomAmenities, type Availability, type RoomAmenity, type Slot } from './availability'
 import { DayStrip, RoomIcon, nextAvailable } from './RoomVisuals'
 import { useRoomSchedules } from './useRoomSchedules'
+import { useSeriesConfirmation, type SeriesConfirmation } from '../bookings/SeriesConfirmation'
 import { BookingDialog } from '../bookings/BookingDialog'
 import type { Booking, BookingTarget } from '../bookings/booking'
 import { useToast } from '../../shared/ui/Toast'
@@ -74,7 +75,8 @@ export type AvailabilityMemory = {
   params: URLSearchParams
 }
 
-export function RoomAvailability({ memory, onSessionExpired, onBookingChanged }: { memory?: RefObject<AvailabilityMemory | null>; onSessionExpired: () => void; onBookingChanged?: () => void }) {
+export function RoomAvailability({ memory, onSessionExpired, onBookingChanged, series }: { series?: SeriesConfirmation; memory?: RefObject<AvailabilityMemory | null>; onSessionExpired: () => void; onBookingChanged?: () => void }) {
+  const localSeries = useSeriesConfirmation(onSessionExpired, onBookingChanged)
   const [params, setParams] = useSearchParams()
   const [saved] = useState(() => params.size === 0 ? memory?.current : null)
   const [restoring, setRestoring] = useState(!!saved)
@@ -295,6 +297,7 @@ export function RoomAvailability({ memory, onSessionExpired, onBookingChanged }:
       </div>
       {bookingTarget && (
         <BookingDialog
+          series={series ?? localSeries}
           target={bookingTarget}
           schedule={schedules?.find(schedule => schedule.roomId === bookingTarget.roomId && schedule.date === bookingTarget.date)}
           loading={loading}
