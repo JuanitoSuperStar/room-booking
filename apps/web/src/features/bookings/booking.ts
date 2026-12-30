@@ -1,4 +1,4 @@
-import { effectiveWindows, SessionExpired, type Availability } from '../availability/availability'
+import { effectiveWindows, isCalendarDate, SessionExpired, type Availability } from '../availability/availability'
 
 export const durations = [30, 60, 90] as const
 export type Duration = typeof durations[number]
@@ -39,6 +39,35 @@ export class BookingRequestError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message)
   }
+}
+
+export function weeklyDates(first: string, end: string) {
+  if (!isCalendarDate(end) || end < first) return []
+  const days = (Date.parse(end) - Date.parse(first)) / 86400000
+  if (days >= 84) return []
+  return Array.from({ length: Math.floor(days / 7) + 1 }, (_, index) =>
+    new Date(Date.parse(first) + index * 7 * 86400000).toISOString().slice(0, 10))
+}
+
+export type WeeklyPreview = {
+  expiresAt: string
+  dates: { date: string; status: 'available' | 'closed' | 'occupied' }[]
+}
+
+export async function previewWeekly({ date, ...booking }: BookingRequest, endDate: string, signal: AbortSignal) {
+  const response = await fetch('/api/booking-series/preview', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', signal,
+    body: JSON.stringify({ ...booking, firstDate: date, endDate }),
+  })
+  if (response.status !== 200) return bookingFailure(response, 'Unable to preview the series.')
+  const result: WeeklyPreview = await response.json()
+  const dates = weeklyDates(date, endDate)
+  if (!Number.isFinite(Date.parse(result.expiresAt)) || !Array.isArray(result.dates) ||
+      result.dates.length !== dates.length || result.dates.some((item, i) =>
+        item.date !== dates[i] || !['available', 'closed', 'occupied'].includes(item.status))) {
+    throw new Error('Invalid preview')
+  }
+  return result
 }
 
 export async function createBooking(booking: BookingRequest, signal: AbortSignal): Promise<Booking> {

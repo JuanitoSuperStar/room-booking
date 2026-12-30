@@ -1,0 +1,61 @@
+.booking-pattern {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.workspace .booking-form label.repeat-weekly {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+
+.workspace .booking-form .repeat-weekly input[type="checkbox"] {
+  width: 1.2rem;
+  min-height: 1.2rem;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.weekly-dates ul {
+  list-style: none;
+  padding: 0;
+}
+
+.weekly-dates li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .4rem;
+  padding: .6rem 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+@media (min-width: 800px) {
+  .workspace .app-dialog:has(.weekly-booking) {
+    width: min(700px, 94vw);
+    max-width: 94vw;
+  }
+
+  .workspace .weekly-booking .booking-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2rem;
+    align-items: start;
+  }
+}
+
+@media (max-width: 799px) {
+  .workspace .weekly-booking .dialog-actions {
+    position: sticky;
+    bottom: -20px;
+    padding: 12px 0;
+    background: var(--paper);
+  }
+
+  .workspace .weekly-booking .booking-fields {
+    grid-template-columns: 1fr;
+  }
+}
