@@ -26,17 +26,21 @@ function HomeRedirect() {
   return <Navigate to={destination} replace />
 }
 
-function ProtectedWorkspace({ identity, status, checkingSession, appearance, onAppearance, onSessionExpired, onPermissionDenied }: {
+function ProtectedWorkspace({ identity, status, checkingSession, onSeriesChanged, appearance, onAppearance, onSessionExpired, onPermissionDenied }: {
   identity: WorkspaceIdentity
   status: ApiStatus
   checkingSession: boolean
+  onSeriesChanged: () => void
   appearance: string
   onAppearance: (value: string) => void
   onSessionExpired: () => void
   onPermissionDenied: () => void
 }) {
   const { refresh } = useNotifications()
-  const series = useSeriesConfirmation(onSessionExpired, refresh)
+  const series = useSeriesConfirmation(onSessionExpired, () => {
+    refresh()
+    onSeriesChanged()
+  })
   const availability = useRef<AvailabilityMemory | null>(null)
   const adminVisible = !!useMatch('/admin/users')
   const scheduleVisible = !!useMatch('/admin/rooms/:roomId/schedule')
@@ -47,7 +51,7 @@ function ProtectedWorkspace({ identity, status, checkingSession, appearance, onA
       <Routes>
         <Route path="/" element={<HomeRedirect />} />
         <Route path="/dashboard" element={<Dashboard onSessionExpired={onSessionExpired} />} />
-        <Route path="/bookings" element={<MyBookings onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
+        <Route path="/bookings" element={<MyBookings series={series} onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/availability" element={<RoomAvailability series={series} memory={availability} onSessionExpired={onSessionExpired} onBookingChanged={refresh} />} />
         <Route path="/notifications" element={<Notifications onSessionExpired={onSessionExpired} />} />
         <Route path="/admin/bookings" element={<></>} />
@@ -217,7 +221,7 @@ export function App() {
             <ScheduleRefreshContext.Provider value={scheduleRevision}>
               <ToastProvider key={workspaceIdentityKey(session.identity)}>
                 <NotificationsProvider onSessionExpired={onSessionExpired}>
-                  <ProtectedWorkspace appearance={appearance} onAppearance={changeAppearance} identity={session.identity} status={status} checkingSession={checkingSession}
+                  <ProtectedWorkspace onSeriesChanged={() => setScheduleRevision(value => value + 1)} appearance={appearance} onAppearance={changeAppearance} identity={session.identity} status={status} checkingSession={checkingSession}
                     onSessionExpired={onSessionExpired} onPermissionDenied={onPermissionDenied} />
                 </NotificationsProvider>
               </ToastProvider>

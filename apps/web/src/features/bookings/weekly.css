@@ -92,3 +92,36 @@
     flex-basis: 100%;
   }
 }
+
+.workspace .app-dialog:has(.series-management) {
+  width: min(620px, calc(100% - 24px));
+}
+
+.workspace .series-management {
+  overflow-wrap: anywhere;
+}
+
+.workspace .series-entries {
+  padding-left: 1.4rem;
+  margin: 0;
+}
+
+.workspace .series-entries li {
+  padding: .75rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace .series-entries p {
+  margin: .35rem 0;
+}
+
+.workspace .series-link {
+  margin-top: .35rem;
+}
+
+.workspace .series-management .dialog-actions {
+  position: sticky;
+  bottom: -20px;
+  background: var(--paper);
+  padding: 12px 0;
+}

@@ -13,7 +13,7 @@ export type BookingRequest = {
 
 export type Booking = Omit<BookingRequest, 'title'> & { id: string; endTime: string; title: string | null }
 
-export type UpcomingBooking = Booking & { roomName: string }
+export type UpcomingBooking = Booking & { roomName: string; seriesId?: string }
 
 export type BookingTarget = {
   roomId: string
@@ -77,6 +77,53 @@ export type SeriesOperation = {
   key: string
   body: { previewId: string; excludedDates: string[] }
   selected: string[]
+}
+
+export type CancellationPreview = {
+  previewId: string
+  expiresAt: string
+  revision: number
+  targets: { bookingId: string; roomName: string; startsAt: string; endsAt: string }[]
+}
+
+export type CancellationOperation = {
+  seriesId: string
+  key: string
+  body: { previewId: string }
+  revision: number
+  targets: string[]
+}
+
+export async function previewCancellation(seriesId: string, signal: AbortSignal) {
+  const response = await fetch('/api/booking-series/' + encodeURIComponent(seriesId) + '/cancel-preview', {
+    method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' }, body: '{}',
+  })
+  if (response.status !== 200) return bookingFailure(response, 'Unable to preview cancellation.')
+  const preview: CancellationPreview = await response.json()
+  if (!identifier.test(preview.previewId) || !Number.isFinite(Date.parse(preview.expiresAt)) ||
+      !Number.isSafeInteger(preview.revision) || preview.revision < 1 ||
+      !Array.isArray(preview.targets) || !preview.targets.length || preview.targets.length > 12 ||
+      preview.targets.some(target => !identifier.test(target.bookingId) || !target.roomName ||
+        !Number.isFinite(Date.parse(target.startsAt)) || !(Date.parse(target.endsAt) > Date.parse(target.startsAt))) ||
+      new Set(preview.targets.map(target => target.bookingId)).size !== preview.targets.length) {
+    throw new Error('Invalid cancellation preview')
+  }
+  return preview
+}
+
+export async function cancelWeekly(operation: CancellationOperation, signal: AbortSignal) {
+  const response = await fetch('/api/booking-series/' + encodeURIComponent(operation.seriesId) + '/cancel', {
+    method: 'POST', cache: 'no-store', signal,
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': operation.key },
+    body: JSON.stringify(operation.body),
+  })
+  if (response.status !== 200) return bookingFailure(response, 'Unable to cancel the series.')
+  const receipt = await response.json()
+  if (receipt.seriesId !== operation.seriesId || receipt.revision !== operation.revision + 1 ||
+      !Array.isArray(receipt.canceledIds) || receipt.canceledIds.length !== operation.targets.length ||
+      !operation.targets.every(id => receipt.canceledIds.includes(id))) {
+    throw new Error('Invalid cancellation receipt')
+  }
 }
 
 export async function confirmWeekly(operation: SeriesOperation, signal: AbortSignal) {

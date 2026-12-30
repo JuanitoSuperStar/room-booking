@@ -55,7 +55,7 @@ export function ApiHistory(kind: 'history' | 'rooms' | 'detail') {
     properties: { ...item, currentRoomName: string, events: { type: 'array', items: event }, seriesId: uuid, originalStart: timestamp },
   }
     : rooms ? { type: 'array', items: dto({ id: string, name: string }) }
-    : dto({ items: { type: 'array', items: dto(item) }, page: number, pageSize: number, total: number })
+    : dto({ items: { type: 'array', items: { ...dto(item), properties: { ...item, seriesId: uuid } } }, page: number, pageSize: number, total: number })
   const result = detail ? { ...row, currentRoomName: 'Andes North', events: [{ version: 1, type: 'BOOKING_CONFIRMED',
     actorKind: 'employee', occurredAt: '2026-01-06T14:00:00.000Z', previous: null, current: example }] }
     : rooms ? [{ id: 'room-andes', name: 'Andes North' }] : { items: [row], page: 1, pageSize: 20, total: 1 }
@@ -108,7 +108,7 @@ export function ApiSeriesOperation(kind: 'detail' | 'cancel-preview' | 'cancel')
     seriesId: uuid, revision: number, roomName: string,
     pattern: dto({ roomId: string, firstDate: date, endDate: date, startTime: string, durationMinutes: number, title: nullable }),
     entries: { type: 'array', items: dto({ originalStart: timestamp, originalDate: date,
-      excluded: { type: 'boolean' }, booking: { ...dto(item), nullable: true } }) },
+      excluded: { type: 'boolean' }, booking: { ...dto({ ...item, seriesId: uuid }), nullable: true } }) },
   }) : preview ? dto({
     previewId: uuid, expiresAt: timestamp, revision: number,
     targets: { type: 'array', items: dto({ bookingId: uuid, version: number, roomId: string, roomName: string,

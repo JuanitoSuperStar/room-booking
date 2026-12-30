@@ -162,6 +162,13 @@
       "when": 1798486428804,
       "tag": "0022_series_cancellation",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798486428805,
+      "tag": "0023_series_membership",
+      "breakpoints": true
     }
   ]
 }

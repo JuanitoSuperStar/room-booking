@@ -6,10 +6,13 @@ import { bookingDateLabel, bookingTitle, type UpcomingBooking } from './booking'
 import { BookingDetailsDialog } from './BookingDetailsDialog'
 import { BookingHistory } from './BookingHistory'
 import { BookingListItem } from './BookingListItem'
+import { SeriesDialog } from './SeriesDialog'
+import type { SeriesConfirmation } from './SeriesConfirmation'
 import { useUpcomingBookings } from './useUpcomingBookings'
 
-export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionExpired: () => void; onBookingChanged?: () => void }) {
+export function MyBookings({ series, onSessionExpired, onBookingChanged }: { series: SeriesConfirmation; onSessionExpired: () => void; onBookingChanged?: () => void }) {
   const [params, setParams] = useSearchParams()
+  const [seriesId, setSeriesId] = useState('')
   const [history, setHistory] = useState(false)
   const selectedId = params.get('booking')
   const { bookings, loading, failed, refresh, remove } = useUpcomingBookings(onSessionExpired)
@@ -17,6 +20,7 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
   const [dateFilter, setDateFilter] = useState('')
   const [snapshot, setSnapshot] = useState<UpcomingBooking | null>(null)
   const [canceled, setCanceled] = useState<UpcomingBooking | null>(null)
+  const tabs = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const notify = useToast()
 
@@ -77,11 +81,11 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
             <button className="quiet icon-button" aria-label="Dismiss cancellation confirmation" type="button" onClick={() => setCanceled(null)}><X aria-hidden="true" /></button>
           </section>
         )}
-        <nav className="history-tabs" aria-label="Booking views">
+        <nav ref={tabs} tabIndex={-1} className="history-tabs" aria-label="Booking views">
           <button type="button" className="quiet" aria-pressed={!history} onClick={() => setHistory(false)}>Upcoming</button>
           <button type="button" className="quiet" aria-pressed={history} onClick={() => setHistory(true)}>History</button>
         </nav>
-        {history ? <BookingHistory onSessionExpired={onSessionExpired} onRescheduled={onRescheduled} onCanceled={onCanceled}
+        {history ? <BookingHistory onOpenSeries={setSeriesId} onSessionExpired={onSessionExpired} onRescheduled={onRescheduled} onCanceled={onCanceled}
           onChanged={() => { refresh(); onBookingChanged?.() }} /> :
         <section className="booking-panel" aria-labelledby="upcoming-heading">
           <div className="section-heading">
@@ -110,7 +114,7 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
               {filtered.length ? (
                 <ul className="booking-list">
                   {filtered.map(booking => (
-                    <BookingListItem key={booking.id} booking={booking} action={
+                    <BookingListItem key={booking.id} booking={booking} onOpenSeries={setSeriesId} action={
                       <button type="button" className="quiet action-link" aria-label={`Details for ${bookingTitle(booking)}`} onClick={() => {
                         setSnapshot(booking)
                         setParams({ booking: booking.id }, { replace: true })
@@ -123,6 +127,8 @@ export function MyBookings({ onSessionExpired, onBookingChanged }: { onSessionEx
           )}
         </section>}
       </div>
+      {seriesId && <SeriesDialog seriesId={seriesId} series={series} onClose={() => setSeriesId('')}
+        fallbackFocusRef={tabs} onSessionExpired={onSessionExpired} />}
       {!history && details && <BookingDetailsDialog key={details.id} booking={details} upcoming={!!selectedBooking} checking={loading} failed={failed} onClose={closeDetails} onRescheduled={onRescheduled} onCanceled={onCanceled} onRefresh={() => { refresh(); onBookingChanged?.() }} onSessionExpired={onSessionExpired} fallbackFocusRef={heading} />}
     </main>
   )

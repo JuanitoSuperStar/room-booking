@@ -110,11 +110,11 @@ export class BookingsRepository implements OnModuleInit, OnApplicationShutdown {
                  AND (ends_at AT TIME ZONE $2::text)::time = time '00:00' THEN '24:00'
                  ELSE to_char(ends_at AT TIME ZONE $2::text, 'HH24:MI') END AS "endTime",
                (extract(epoch FROM ends_at - starts_at) / 60)::integer AS "durationMinutes",
-               title
-        FROM public.employee_upcoming_bookings($1::uuid)
+               title, series_id AS "seriesId"
+        FROM public.employee_upcoming_with_series($1::uuid)
         ORDER BY starts_at, id
       `, [actor.employeeId, OFFICE_TIME_ZONE])
-      return rows
+      return rows.map(({ seriesId, ...booking }) => seriesId ? { ...booking, seriesId } : booking)
     }, true))
   }
 

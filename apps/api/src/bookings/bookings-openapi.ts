@@ -196,6 +196,7 @@ export function ApiListBookings() {
               properties: {
                 ...requestProperties,
                 id: { type: 'string', format: 'uuid' },
+                seriesId: { type: 'string', format: 'uuid', description: 'Present for a weekly series member.' },
                 roomName: { type: 'string' },
                 endTime: { type: 'string', pattern: '^(?:(?:[01][0-9]|2[0-3]):(?:00|30)|24:00)$' },
                 title: { type: 'string', nullable: true },

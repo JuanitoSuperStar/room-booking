@@ -62,7 +62,8 @@ function Timeline({ detail }: { detail: Detail }) {
   </section>
 }
 
-export function BookingHistory({ onSessionExpired, onCanceled, onRescheduled, onChanged }: {
+export function BookingHistory({ onSessionExpired, onCanceled, onRescheduled, onChanged, onOpenSeries }: {
+  onOpenSeries: (id: string) => void
   onRescheduled: () => void; onSessionExpired: () => void; onCanceled: (booking: UpcomingBooking) => void; onChanged: () => void
 }) {
   const [filters, setFilters] = useState(initial)
@@ -124,7 +125,7 @@ export function BookingHistory({ onSessionExpired, onCanceled, onRescheduled, on
     {!invalid && !error && (!result || selected && !detail) && <p role="status">Loading history…</p>}
     {result && <>
       {result.items.length ? <ul className="booking-list">
-        {result.items.map(item => <BookingListItem key={item.id} booking={item} action={
+        {result.items.map(item => <BookingListItem key={item.id} booking={item} onOpenSeries={onOpenSeries} action={
           <div className="history-action">
             <span className="history-status" data-status={item.status}>{statuses[item.status]}</span>
             <button className="quiet action-link" type="button" aria-label={'Details for ' + bookingTitle(item)}
