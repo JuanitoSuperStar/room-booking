@@ -84,7 +84,7 @@ export function BookingDetailsDialog({ booking, upcoming, checking, failed, onCl
           <>
             <button className="quiet" type="button" onClick={onClose}>Close</button>
             <button className="primary" type="button" disabled={!canCancel} onClick={() => setEditing(true)}>Reschedule</button>
-            <button className="destructive" type="button" disabled={!canCancel} onClick={() => { setError(''); setConfirm(true) }}>Cancel booking</button>
+            <button className="destructive" type="button" disabled={!canCancel} onClick={() => { setError(''); setConfirm(true) }}>{booking.seriesId ? 'Cancel this booking' : 'Cancel booking'}</button>
           </>
         )}
       </div>

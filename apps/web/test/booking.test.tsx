@@ -424,3 +424,156 @@ test('a rejected retry after navigation reports the expired preview in the works
   assert.equal(screen.queryByRole('button', { name: 'Retry confirmation' }), null)
   assert.equal(attempts, 2)
 })
+
+function manageSeries(cancel: (options: RequestInit) => Promise<Response>) {
+  mockApi()
+  const fallback = globalThis.fetch
+  const seriesId = crypto.randomUUID()
+  const booking = { id: crypto.randomUUID(), seriesId, title: 'Planning', roomName: 'Sajama', roomId: 'room-sajama',
+    date: '2030-01-22', startTime: '11:00', endTime: '12:00', durationMinutes: 60, status: 'upcoming' }
+  const single = { ...booking, id: crypto.randomUUID(), seriesId: undefined, title: 'Standalone' }
+  const preview = { previewId: crypto.randomUUID(), expiresAt: new Date(Date.now() + 300000), revision: 2,
+    targets: [{ bookingId: booking.id, roomName: 'Sajama', startsAt: '2030-01-22T15:00:00Z', endsAt: '2030-01-22T16:00:00Z' }] }
+  const detail = { seriesId, roomName: 'Andes', pattern: { roomId, firstDate: date, endDate: '2030-01-21',
+    startTime: '10:00', durationMinutes: 60, title: booking.title },
+    entries: [
+      { originalDate: date, booking: { ...booking, date, status: 'canceled' } },
+      { originalDate: '2030-01-14', excluded: true, booking: null },
+      { originalDate: '2030-01-21', booking },
+    ],
+  }
+  const base = '/api/booking-series/' + seriesId
+  let canceled = false
+  let previews = 0
+  globalThis.fetch = async (input, options) => {
+    const url = String(input)
+    if (url === '/api/bookings') return Response.json(canceled ? [single] : [booking, single])
+    if (url === '/api/bookings/history/rooms') return Response.json(rooms)
+    if (url.startsWith('/api/bookings/history?')) return Response.json({
+      items: [{ ...booking, status: canceled ? 'canceled' : 'upcoming' }], page: 1, total: 1, pageSize: 20,
+    })
+    if (url === base) return Response.json(detail)
+    if (url === base + '/cancel-preview') {
+      assert.equal(options?.method, 'POST')
+      assert.equal(options?.body, '{}')
+      previews++
+      if (canceled) return Response.json({ code: 'ACTION_UNAVAILABLE', message: 'No remaining bookings.' }, { status: 409 })
+      return Response.json(preview)
+    }
+    if (url === base + '/cancel') return cancel(options!)
+    return fallback(input, options)
+  }
+  render(<MemoryRouter initialEntries={['/bookings']}><App /></MemoryRouter>)
+  return {
+    preview, booking, detail, previews: () => previews,
+    cancelExternally() {
+      canceled = true
+      booking.status = 'canceled'
+    },
+    receipt() {
+      canceled = true
+      return Response.json({ seriesId, revision: 3, canceledIds: [booking.id] })
+    },
+  }
+}
+
+async function reviewCancellation() {
+  fireEvent.click(await screen.findByRole('button', { name: /View series for Planning/ }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Weekly series' }))
+  fireEvent.click(await dialog.findByRole('button', { name: 'Cancel remaining bookings' }))
+  await dialog.findByRole('heading', { name: 'Cancel 1 remaining booking?' })
+  assert.ok(dialog.getByText(/January 22, 2030.*11:00–12:00/))
+  return dialog
+}
+
+test('either tab opens the series, showing exclusions, exceptions and the original pattern', async () => {
+  manageSeries(async () => assert.fail('Unexpected cancellation'))
+  const link = await screen.findByRole('button', { name: /View series for Planning/ })
+  assert.equal(screen.queryByRole('button', { name: /View series for Standalone/ }), null)
+  link.focus()
+  fireEvent.click(link)
+  const dialog = within(await screen.findByRole('dialog', { name: 'Weekly series' }))
+  assert.ok(await dialog.findByText('Excluded'))
+  assert.ok(dialog.getByText(/Moved to.*January 22.*Sajama.*11:00–12:00/))
+  assert.ok(dialog.getByText('Canceled'))
+  assert.ok(dialog.getByText(/Weekly.*Andes.*10:00–11:00/))
+  fireEvent(screen.getByRole('dialog'), new dom.window.Event('cancel', { cancelable: true }))
+  assert.ok(document.activeElement === link)
+  fireEvent.click(screen.getByRole('button', { name: 'History' }))
+  fireEvent.click(await screen.findByRole('button', { name: /View series for Planning/ }))
+  assert.ok(await screen.findByText('Excluded'))
+})
+
+test('a changed or expired cancellation requires another preview and explicit review', async () => {
+  for (const code of ['PREVIEW_CHANGED', 'PREVIEW_EXPIRED']) {
+    let attempts = 0
+    const state = manageSeries(async () => {
+      attempts++
+      return Response.json({ code, message: 'Review the new targets.' }, { status: 409 })
+    })
+    const dialog = await reviewCancellation()
+    assert.equal(attempts, 0)
+    fireEvent.click(dialog.getByRole('button', { name: 'Confirm cancellation' }))
+    await dialog.findByText('Review the new targets.')
+    assert.equal(dialog.queryByRole('button', { name: 'Confirm cancellation' }), null)
+    fireEvent.click(await dialog.findByRole('button', { name: 'Cancel remaining bookings' }))
+    await dialog.findByRole('button', { name: 'Confirm cancellation' })
+    assert.equal(state.previews(), 2)
+    assert.equal(attempts, 1)
+    cleanup()
+  }
+})
+
+test('stale cancellation responses refresh history and the upcoming count even when dismissed', async () => {
+  for (const code of ['PREVIEW_CHANGED', 'ACTION_UNAVAILABLE']) {
+    const state = manageSeries(async () => {
+      assert.equal(code, 'PREVIEW_CHANGED')
+      state.cancelExternally()
+      return Response.json({ code, message: 'Bookings changed.' }, { status: 409 })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'History' }))
+    fireEvent.click(await screen.findByRole('button', { name: /View series for Planning/ }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Weekly series' }))
+    const review = await dialog.findByRole('button', { name: 'Cancel remaining bookings' })
+    if (code === 'ACTION_UNAVAILABLE') state.cancelExternally()
+    fireEvent.click(review)
+    if (code === 'PREVIEW_CHANGED') {
+      fireEvent.click(await dialog.findByRole('button', { name: 'Confirm cancellation' }))
+      await dialog.findByText('Bookings changed.')
+    } else {
+      await dialog.findByText('No remaining bookings to cancel.')
+    }
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+    await screen.findByText('Canceled')
+    await screen.findByText('1 upcoming reservation')
+    fireEvent.click(screen.getByRole('button', { name: 'Upcoming' }))
+    assert.equal(screen.queryByRole('button', { name: /View series/ }), null)
+    assert.equal(state.previews(), 1)
+    cleanup()
+  }
+})
+
+test('a lost cancellation receipt survives dismissal and replays the same request after expiry', async () => {
+  const attempts: RequestInit[] = []
+  const state = manageSeries(async options => {
+    attempts.push(options)
+    if (attempts.length === 1) throw new Error('Lost response')
+    return state.receipt()
+  })
+  const dialog = await reviewCancellation()
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm cancellation' }))
+  await dialog.findByText(/Cancellation is uncertain/)
+  fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  state.preview.expiresAt = new Date(0)
+  fireEvent.click(screen.getByRole('button', { name: 'History' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry cancellation' }))
+  await screen.findByText('Remaining bookings canceled.')
+  assert.equal(attempts.length, 2)
+  assert.equal(attempts[0].body, JSON.stringify({ previewId: state.preview.previewId }))
+  assert.equal(attempts[0].body, attempts[1].body)
+  assert.equal(new Headers(attempts[0].headers).get('Idempotency-Key'), new Headers(attempts[1].headers).get('Idempotency-Key'))
+  assert.equal(state.previews(), 1)
+  await screen.findByText('Canceled')
+  fireEvent.click(screen.getByRole('button', { name: 'Upcoming' }))
+  await waitFor(() => assert.equal(screen.queryByRole('button', { name: /View series/ }), null))
+})

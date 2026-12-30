@@ -1695,6 +1695,14 @@ test('individual exceptions preserve original starts and invalidate bulk preview
   assert.equal(afterMove.entries[2].booking.date, '2030-01-22')
   const { rows: [{ data: member }] } = await pool.query('SELECT public.employee_booking_detail($1,$2) AS data', [actor, bookings[1].bookingId])
   assert.equal(member.seriesId, seriesId)
+  const upcoming = async owner => (await pool.query(
+    'SELECT * FROM public.employee_upcoming_with_series($1)', [owner.employeeId])).rows
+  assert.equal((await upcoming(actor)).find(row => row.id === member.id).series_id, seriesId)
+  assert.equal((await upcoming(otherActor)).some(row => row.series_id === seriesId), false)
+  const { rows: [{ data: page }] } = await pool.query(
+    'SELECT public.employee_booking_history($1,$2,$3,$4,$5,$6,$7) AS data',
+    [actor, 'upcoming', otherRoomId, '2030-01-22', '2030-01-22', 1, 10])
+  assert.equal(page.items.find(row => row.id === member.id).seriesId, seriesId)
   assert.equal(member.originalStart, afterMove.entries[2].originalStart)
   await assert.rejects(cancelSeries(actor, randomUUID(), seriesId, stale.previewId), /PREVIEW_CHANGED/)
   const cancel = () => pool.query('SELECT public.cancel_employee_booking($1,$2)', [actor, bookings[0].bookingId])
