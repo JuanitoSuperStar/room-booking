@@ -75,21 +75,25 @@ export function seriesCalendar({ seriesId, revision, pattern, roomName, entries 
   const file = calendar('series', seriesId, revision, includeTitle ? pattern.title : null)
   const excluded: string[] = []
   const moves: { original: string; start: Date; booking: UpcomingBooking }[] = []
-  for (const entry of entries) {
+  let lastActive = 0
+  for (const [index, entry] of entries.entries()) {
     const original = new Date(entry.originalStart)
     const booking = entry.booking
     if (!booking || booking.status === 'canceled') {
       excluded.push(timestamp(original))
       continue
     }
+    lastActive = index + 1
     const start = bookingStart(booking)
     if (start.getTime() !== original.getTime() || booking.roomId !== pattern.roomId ||
         booking.durationMinutes !== pattern.durationMinutes) {
       moves.push({ original: timestamp(original), start, booking })
     }
   }
-  if (excluded.length === entries.length) throw bookingError('ACTION_UNAVAILABLE')
-  const recurrence = ['RRULE:FREQ=WEEKLY;COUNT=' + entries.length]
+  if (!lastActive) throw bookingError('ACTION_UNAVAILABLE')
+  // Google Calendar can restore a trailing EXDATE when the series has an override.
+  const count = moves.length ? lastActive : entries.length
+  const recurrence = ['RRULE:FREQ=WEEKLY;COUNT=' + count]
   if (excluded.length) recurrence.push('EXDATE:' + excluded.join(','))
   file.add(new Date(entries[0].originalStart), { roomName, durationMinutes: pattern.durationMinutes }, recurrence)
   for (const move of moves) file.add(move.start, move.booking, ['RECURRENCE-ID:' + move.original])

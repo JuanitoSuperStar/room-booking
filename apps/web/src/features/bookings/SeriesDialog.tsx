@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { CalendarDownload } from './CalendarDownload'
 import { Dialog } from '../../shared/ui/Dialog'
 import { getJson, SessionExpired } from '../availability/availability'
 import { bookingDateLabel, BookingRequestError, previewCancellation, timeAfter, type CancellationPreview, type UpcomingBooking } from './booking'
@@ -152,6 +153,12 @@ export function SeriesDialog({ seriesId, series, onClose, onSessionExpired, fall
           </> : detail ? <>
             <Occurrences detail={detail} />
             <p>All times are in Bolivia time.</p>
+            {detail.entries.some(entry => entry.booking && entry.booking.status !== 'canceled') &&
+              <CalendarDownload seriesId={seriesId} hasTitle={!!detail.pattern.title} onSessionExpired={onSessionExpired}
+                onRefresh={() => {
+                  series.refresh?.()
+                  reset('This series is no longer available for export.')
+                }} />}
             {!remaining && <p role="status">No remaining bookings to cancel.</p>}
           </> : !error && <p role="status">Loading series…</p>}
         </>}

@@ -92,6 +92,24 @@ test('series snapshots preserve the original recurrence and replace moves once',
   assert.throws(() => seriesCalendar(revised, false), error => error.getStatus() === 409)
 })
 
+test('a move bounds the recurrence at the last active original position', () => {
+  const moved = structuredClone(series)
+  moved.entries[3].booking.status = 'canceled'
+  moved.entries.push({ originalStart: '2030-02-04T14:00:00Z', booking: null })
+  moved.entries[2].booking.date = '2030-02-12'
+  const file = seriesCalendar(moved, false).replaceAll('\r\n ', '')
+  assert.match(file, /RRULE:FREQ=WEEKLY;COUNT=3\r\n/)
+  assert.match(file, /EXDATE:20300107T140000Z,20300114T140000Z,20300128T140000Z,20300204T140000Z\r\n/)
+  assert.match(file, /RECURRENCE-ID:20300121T140000Z\r\nDTSTART:20300212T233000Z/)
+  assert.equal(file.match(/RECURRENCE-ID/g).length, 1)
+
+  moved.entries[0].booking = { ...series.entries[3].booking, date: '2030-01-07' }
+  moved.entries[2].booking.status = 'canceled'
+  const unchanged = seriesCalendar(moved, false).replaceAll('\r\n ', '')
+  assert.match(unchanged, /RRULE:FREQ=WEEKLY;COUNT=5\r\n/)
+  assert.doesNotMatch(unchanged, /RECURRENCE-ID/)
+})
+
 test('serves the web build, health endpoint, and OpenAPI documentation', async () => {
   const app = await createApp(true, {
     origin: 'http://localhost:3000',

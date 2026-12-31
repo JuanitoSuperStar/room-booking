@@ -67,7 +67,7 @@ export function BookingDetailsDialog({ booking, upcoming, checking, failed, onCl
         </div>
         {!confirm && children}
         {!confirm && !checking && !failed && (upcoming || booking.status === 'completed' || booking.status === 'in_progress') &&
-          <CalendarDownload id={booking.id} hasTitle={!!booking.title} onRefresh={onRefresh} onSessionExpired={onSessionExpired} />}
+          <CalendarDownload id={booking.id} seriesId={booking.seriesId} hasTitle={!!booking.title} onRefresh={onRefresh} onSessionExpired={onSessionExpired} />}
         {confirm && <p className="booking-summary">This will release your reservation. Availability depends on the room schedule.</p>}
         {checking && <p className="muted" role="status">Checking booking status…</p>}
         {failed && <div className="message failure"><p role="alert">Unable to refresh your bookings.</p><button className="quiet" type="button" onClick={onRefresh} disabled={submitting}>Retry</button></div>}
