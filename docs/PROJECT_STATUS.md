@@ -63,6 +63,12 @@ Availability restores the last room, date and filters within the signed-in works
 
 The [PR checks](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52225946460) passed. Chrome verification covered both roles, booking and notifications, theme persistence and layouts from 320 to 1440 pixels. Both `foundation` and `keycloak-existing-volume` passed on [main at 532684d](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52287745687), including authentication and directory checks after the V1 upgrade.
 
+## V2.1 release validation
+
+The [V2.1 roadmap](https://github.com/JuanitoSuperStar/room-booking/issues/70) is at [#78](https://github.com/JuanitoSuperStar/room-booking/issues/78). The [validation record](v2.1-validation.md) links the upgrade checks, browser screenshots and local clock measurements for `fd1b8f6`. [PR #94](https://github.com/JuanitoSuperStar/room-booking/pull/94) completed [series export](v2.1/recurring-bookings-and-calendar.md) and closed #76.
+
+Continue on `codex/78-v21-validation`. Verify the [production clock safeguard](api/room-utilization.md#deployment-safeguards) before enabling reports. Align version metadata, check both CI jobs on the accepted main commit and obtain product approval before publishing V2.1.0. Record the tag and release evidence in #78 and update #70.
+
 ## Record progress before switching contexts
 
 - Push the relevant commits to the working branch so the other computer can retrieve them.

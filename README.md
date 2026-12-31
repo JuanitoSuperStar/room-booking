@@ -186,6 +186,7 @@ With the Compose stack running and npm dependencies installed, run `node --env-f
 ## Project documentation
 
 - [Continue work from another chat or computer](docs/PROJECT_STATUS.md)
+- [V2.1 validation and screenshots](docs/v2.1-validation.md)
 - [V2 validation and release evidence](docs/v2-validation.md)
 - [Booking email operations and recovery](docs/booking-email.md)
 - [V1 acceptance criteria](docs/v1-acceptance-criteria.md)
