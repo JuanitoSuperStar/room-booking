@@ -49,7 +49,7 @@ export async function verifyWebSurface(base) {
   assert.deepEqual(await health.json(), { status: 'ok' })
   const contract = await openApi.json()
   assert.equal(contract.info.title, 'Room Booking API')
-  assert.equal(contract.info.version, '2.0.0')
+  assert.equal(contract.info.version, '2.1.0')
   assert.ok(contract.paths['/api/health'].get.responses['200'])
   assert.match(swagger.headers.get('content-type') ?? '', /^text\/html\b/i)
   assert.match(await swagger.text(), /Swagger UI/)
