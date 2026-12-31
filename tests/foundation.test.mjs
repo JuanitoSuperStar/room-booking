@@ -4,7 +4,9 @@ import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { bookingCalendar } from '../apps/api/dist/bookings/calendar.js'
+import { BookingsRepository } from '../apps/api/dist/bookings/bookings.repository.js'
+import { bookingError } from '../apps/api/dist/bookings/booking-errors.js'
+import { bookingCalendar, seriesCalendar } from '../apps/api/dist/bookings/calendar.js'
 import { createApp } from '../apps/api/dist/app.js'
 import { KeycloakReader, ReaderPermissionError } from '../apps/api/dist/auth/keycloak-reader.js'
 import { SessionAccess } from '../apps/api/dist/auth/session-access.js'
@@ -38,6 +40,56 @@ test('calendar snapshots preserve identity and fold escaped UTF-8 across UTC mid
   assert.match(moved, /SEQUENCE:2\r\n/)
   assert.match(moved, /DTEND:20300108T040000Z/)
   for (const file of [personal, moved]) assert.equal(file.match(/UID:.+/)[0], generic.match(/UID:.+/)[0])
+})
+
+const seriesId = '1f67f1fc-77ea-414f-abad-31c0820cfddb'
+const series = {
+  seriesId, revision: 3, roomName: 'Andes',
+  pattern: { roomId: 'andes', durationMinutes: 60, title: '🔔'.repeat(25) + ',Private' },
+  entries: ['07', '14', '21', '28'].map(day => ({
+    originalStart: '2030-01-' + day + 'T14:00:00Z',
+    booking: {
+      id: seriesId, status: 'completed', roomId: 'andes', roomName: 'Andes',
+      date: '2030-01-' + day, startTime: '10:00', durationMinutes: 60,
+    },
+  })),
+}
+series.entries[0].booking = null
+series.entries[1].booking.status = 'canceled'
+Object.assign(series.entries[2].booking, {
+  date: '2030-01-22', startTime: '19:30', roomId: 'sajama', roomName: 'Sajama; west',
+})
+
+test('series snapshots preserve the original recurrence and replace moves once', () => {
+  const generic = seriesCalendar(series, false)
+  assert.doesNotMatch(generic, /Private|1f67f1fc/)
+  assert.match(generic, /SUMMARY:Room booking/)
+  const personal = seriesCalendar(series, true)
+  assert.ok(personal.split('\r\n').every(line => Buffer.byteLength(line) <= 75))
+  const unfolded = personal.replaceAll('\r\n ', '')
+  assert.ok(unfolded.includes('SUMMARY:' + '🔔'.repeat(25) + '\\,Private'))
+  assert.match(unfolded, /RRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20300107T140000Z,20300114T140000Z/)
+  assert.match(unfolded, /RECURRENCE-ID:20300121T140000Z\r\nDTSTART:20300122T233000Z\r\nDTEND:20300123T003000Z/)
+  assert.match(unfolded, /LOCATION:Sajama\\; west/)
+  assert.equal(unfolded.match(/BEGIN:VEVENT/g).length, 2)
+  assert.equal(unfolded.match(/SEQUENCE:3/g).length, 2)
+  for (const field of ['UID', 'DTSTAMP']) {
+    const values = unfolded.match(new RegExp(field + ':.+', 'g'))
+    assert.equal(values.length, 2)
+    assert.equal(values[0], values[1])
+  }
+  const uid = generic.match(/UID:.+/)[0]
+  assert.equal(personal.match(/UID:.+/)[0], uid)
+  assert.notEqual(bookingCalendar({ ...series.entries[2].booking, version: 1 }, false).match(/UID:.+/)[0], uid)
+  const revised = structuredClone(series)
+  revised.revision++
+  revised.entries[2].booking.status = 'canceled'
+  const canceled = seriesCalendar(revised, false).replaceAll('\r\n ', '')
+  assert.match(canceled, /EXDATE:20300107T140000Z,20300114T140000Z,20300121T140000Z/)
+  assert.doesNotMatch(canceled, /RECURRENCE-ID/)
+  assert.equal(canceled.match(/UID:.+/)[0], uid)
+  revised.entries[3].booking.status = 'canceled'
+  assert.throws(() => seriesCalendar(revised, false), error => error.getStatus() === 409)
 })
 
 test('serves the web build, health endpoint, and OpenAPI documentation', async () => {
@@ -258,6 +310,38 @@ test('serves the web build, health endpoint, and OpenAPI documentation', async (
     const calendar = contract.paths['/api/bookings/{bookingId}/calendar.ics'].get
     assert.deepEqual(Object.keys(calendar.responses), ['200', '400', '401', '404', '409', '503'])
     assert.ok(calendar.responses[200].content['text/calendar'])
+    const exportSeries = contract.paths['/api/booking-series/{seriesId}/calendar.ics'].get
+    assert.deepEqual(exportSeries.security, [{ roomBookingSession: [] }])
+    assert.equal(exportSeries.responses['404'].content['application/json'].example.code, 'SERIES_NOT_FOUND')
+    const path = base + '/api/booking-series/' + seriesId + '/calendar.ics'
+    assert.equal((await fetch(path)).status, 401)
+    const actor = { employeeId: 'owner' }
+    const access = app.get(SessionAccess)
+    const repository = app.get(BookingsRepository)
+    const verify = access.verify
+    const detail = repository.seriesDetail
+    try {
+      access.verify = req => { req.roomBookingActor = actor }
+      repository.seriesDetail = (who, id) => {
+        assert.equal(who, actor)
+        if (id !== seriesId) throw bookingError('SERIES_NOT_FOUND')
+        return series
+      }
+      const response = await fetch(path)
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get('cache-control'), 'private, no-store')
+      assert.equal(response.headers.get('content-disposition'), 'attachment; filename="room-booking.ics"')
+      assert.equal(response.headers.get('content-type'), 'text/calendar; charset=utf-8')
+      assert.doesNotMatch(await response.text(), /Private/)
+      assert.match(await (await fetch(path + '?includeTitle=true')).text(), /Private/)
+      for (const query of ['?includeTitle=false', '?includeTitle=true&includeTitle=true', '?other=true']) {
+        assert.equal((await fetch(path + query)).status, 400)
+      }
+      assert.equal((await fetch(path.replace(seriesId, userId))).status, 404)
+    } finally {
+      access.verify = verify
+      repository.seriesDetail = detail
+    }
     const reschedule = contract.paths['/api/bookings/{bookingId}/reschedule'].put
     assert.deepEqual(Object.keys(reschedule.responses), ['200', '400', '401', '403', '404', '409', '503'])
     assert.ok(reschedule.parameters.some(param => param.name === 'Idempotency-Key' && param.required))
