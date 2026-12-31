@@ -6,7 +6,7 @@ import { BookingGuard } from './booking-guard'
 import { parseBooking, parseBookingId, parseHistory, parseReschedule, parseSeriesConfirmation, parseSeriesPreview } from './booking'
 import { BookingsRepository } from './bookings.repository'
 import { bookingError } from './booking-errors'
-import { bookingCalendar } from './calendar'
+import { bookingCalendar, seriesCalendar } from './calendar'
 import { ApiCalendar, ApiHistory, ApiReschedule, ApiSeriesOperation } from './history-openapi'
 import { ApiCancelBooking, ApiCreateBooking, ApiListBookings, ApiSeriesConfirmation, ApiSeriesPreview } from './bookings-openapi'
 
@@ -14,6 +14,19 @@ function operationKey(req: Request) {
   const keys = req.rawHeaders.filter((header, i) => i % 2 === 0 && header.toLowerCase() === 'idempotency-key')
   if (keys.length !== 1) throw bookingError('INVALID_BOOKING')
   return parseBookingId(req.get('Idempotency-Key') ?? '')
+}
+
+function includeTitle(req: Request) {
+  const keys = Object.keys(req.query)
+  if (keys.length && (keys.length !== 1 || req.query.includeTitle !== 'true')) throw bookingError('INVALID_BOOKING')
+  return req.query.includeTitle === 'true'
+}
+
+function calendarAttachment(res: Response, file: string) {
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('Content-Type', 'text/calendar; charset=utf-8')
+  res.setHeader('Content-Disposition', 'attachment; filename="room-booking.ics"')
+  return file
 }
 
 @ApiTags('Bookings')
@@ -44,14 +57,9 @@ export class BookingsController {
   @Get(':bookingId/calendar.ics')
   @ApiCalendar()
   async calendar(@Req() req: Request, @Param('bookingId') id: string, @Res({ passthrough: true }) res: Response) {
-    const keys = Object.keys(req.query)
-    if (keys.length && (keys.length !== 1 || req.query.includeTitle !== 'true')) throw bookingError('INVALID_BOOKING')
+    const personal = includeTitle(req)
     const booking = await this.bookings.detail(req.roomBookingActor!, parseBookingId(id))
-    const file = bookingCalendar(booking, req.query.includeTitle === 'true')
-    res.setHeader('Cache-Control', 'private, no-store')
-    res.setHeader('Content-Type', 'text/calendar; charset=utf-8')
-    res.setHeader('Content-Disposition', 'attachment; filename="room-booking.ics"')
-    return file
+    return calendarAttachment(res, bookingCalendar(booking, personal))
   }
 
   @Get(':bookingId')
@@ -87,6 +95,14 @@ export class BookingsController {
 @Controller('booking-series')
 export class BookingSeriesController {
   constructor(private readonly bookings: BookingsRepository) {}
+
+  @Get(':seriesId/calendar.ics')
+  @ApiCalendar('series')
+  async calendar(@Req() req: Request, @Param('seriesId') id: string, @Res({ passthrough: true }) res: Response) {
+    const personal = includeTitle(req)
+    const series = await this.bookings.seriesDetail(req.roomBookingActor!, parseBookingId(id))
+    return calendarAttachment(res, seriesCalendar(series, personal))
+  }
 
   @Get(':seriesId')
   @ApiSeriesOperation('detail')

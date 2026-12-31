@@ -452,6 +452,9 @@ function manageSeries(cancel: (options: RequestInit) => Promise<Response>) {
     if (url.startsWith('/api/bookings/history?')) return Response.json({
       items: [{ ...booking, status: canceled ? 'canceled' : 'upcoming' }], page: 1, total: 1, pageSize: 20,
     })
+    if (url === '/api/bookings/' + booking.id) return Response.json({
+      ...booking, events: [], allowedActions: ['cancel'], roomActive: true, currentRoomName: booking.roomName,
+    })
     if (url === base) return Response.json(detail)
     if (url === base + '/cancel-preview') {
       assert.equal(options?.method, 'POST')
@@ -576,4 +579,63 @@ test('a lost cancellation receipt survives dismissal and replays the same reques
   await screen.findByText('Canceled')
   fireEvent.click(screen.getByRole('button', { name: 'Upcoming' }))
   await waitFor(() => assert.equal(screen.queryByRole('button', { name: /View series/ }), null))
+})
+
+test('calendar consent resets between booking and series downloads in both tabs', async t => {
+  const { booking } = manageSeries(async () => assert.fail('Unexpected cancellation'))
+  const fallback = globalThis.fetch
+  const downloads: string[] = []
+  t.mock.method(dom.window.HTMLAnchorElement.prototype, 'click', function () {
+    assert.equal(this.download, 'room-booking.ics')
+    downloads.push(this.href)
+  })
+  const requests: string[] = []
+  globalThis.fetch = async (input, options) => {
+    if (!String(input).includes('/calendar.ics')) return fallback(input, options)
+    requests.push(String(input))
+    return new Response('BEGIN:VCALENDAR', { headers: { 'Content-Type': 'text/calendar; charset=utf-8' } })
+  }
+  for (const tab of ['Upcoming', 'History']) {
+    fireEvent.click(await screen.findByRole('button', { name: tab }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Details for Planning' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Booking details' }))
+    const title = await dialog.findByRole<HTMLInputElement>('checkbox', { name: 'Include private title' })
+    assert.equal(title.checked, false)
+    assert.ok(dialog.getByRole('radio', { name: 'This booking', checked: true }))
+    fireEvent.click(title)
+    fireEvent.click(dialog.getByRole('radio', { name: 'Entire series' }))
+    assert.equal(title.checked, false)
+    assert.ok(dialog.getByText(/create duplicates/))
+    fireEvent.click(title)
+    const button = dialog.getByRole('button', { name: 'Download series (.ics)' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    assert.equal(title.checked, false)
+    await waitFor(() => assert.equal(downloads.length, requests.length))
+    assert.equal(requests.at(-1), '/api/booking-series/' + booking.seriesId + '/calendar.ics?includeTitle=true')
+    fireEvent.click(dialog.getByRole('radio', { name: 'This booking' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Download calendar (.ics)' }))
+    await waitFor(() => assert.equal(downloads.length, requests.length))
+    assert.equal(requests.at(-1), '/api/bookings/' + booking.id + '/calendar.ics')
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  }
+  assert.equal(requests.length, 4)
+})
+
+test('series export refreshes unavailable bookings and hides during cancellation review', async () => {
+  const state = manageSeries(async () => assert.fail('Unexpected cancellation'))
+  const fallback = globalThis.fetch
+  globalThis.fetch = async (input, options) => {
+    if (!String(input).endsWith('/calendar.ics')) return fallback(input, options)
+    state.cancelExternally()
+    return new Response(null, { status: 409 })
+  }
+  const dialog = await reviewCancellation()
+  assert.equal(dialog.queryByRole('button', { name: 'Download series (.ics)' }), null)
+  fireEvent.click(dialog.getByRole('button', { name: 'Keep bookings' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Download series (.ics)' }))
+  await dialog.findByText('This series is no longer available for export.')
+  await dialog.findByText('No remaining bookings to cancel.')
+  assert.equal(dialog.queryByRole('button', { name: 'Download series (.ics)' }), null)
+  await screen.findByText('1 upcoming reservation')
 })

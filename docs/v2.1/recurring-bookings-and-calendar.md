@@ -190,7 +190,9 @@ Use “Room booking” as the default summary. Include the room label and interv
 
 Use stable opaque UIDs in separate namespaces for standalone bookings and series. Derive them from persistent identifiers without exposing employee or booking IDs. Keep the same UID across moves and title choices. Use booking version for standalone sequence and series revision for all components of a series. Emit UTC timestamps, exclusive ends and a UTC generation timestamp. Convert from Bolivia local time using the applicable time zone rules.
 
-For a series, use the original first start and weekly count before exclusions. Mark excluded and canceled original starts with EXDATE, including the first when applicable. For an active move, use a separate event with the same UID and the original start as RECURRENCE-ID. Use the actual destination interval and room. A later cancellation removes the override and excludes the original start.
+For a series, use the original first start and the full weekly count before exclusions, subject to the Google Calendar exception below. Mark excluded and canceled original starts with EXDATE, including the first when applicable. For an active move, use a separate event with the same UID and the original start as RECURRENCE-ID. Use the actual destination interval and room. A later cancellation removes the override and excludes the original start.
+
+Google Calendar can restore a canceled final occurrence when a series contains a moved occurrence. For a series with an active move, end the weekly count at the last original position with a noncanceled booking, including any earlier gaps. Keep every exclusion and cancellation in EXDATE, even beyond that count. A move beyond the original range still uses its original position for the count. Series without moves retain the full count.
 
 The example below moves January 21 to January 22 at 14:00 in Sajama. A fresh import should show four events, with no January 21 entry.
 
