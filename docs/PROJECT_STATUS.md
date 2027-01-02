@@ -2,6 +2,12 @@
 
 Start here when switching Codex chats or moving to another computer.
 
+## Development paused at v2.1.0
+
+The [V2.2 roadmap #98](https://github.com/JuanitoSuperStar/room-booking/issues/98) is deferred. Reassess scope before resuming from `main`. The designs for [series editing #99](https://github.com/JuanitoSuperStar/room-booking/issues/99) and [private calendar subscriptions #100](https://github.com/JuanitoSuperStar/room-booking/issues/100) await approval. [Series implementation #101](https://github.com/JuanitoSuperStar/room-booking/issues/101) requires approval of #99.
+
+The [v2.1.0 tag](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.1.0) identifies the released code. To retain bookings and identities, keep the Compose volumes. On another machine, restore compatible backups of the application and Keycloak databases together before following the [Docker startup guide](../README.md#run-everything-in-docker).
+
 ## What to review first
 
 1. Open the [Room Booking board](https://github.com/users/JuanitoSuperStar/projects/2/views/1). Look in **In Progress** and **In Review** for work already under way, then in **Todo** for the next agreed ticket.
