@@ -7,7 +7,7 @@ Start here when switching Codex chats or moving to another computer.
 1. Open the [Room Booking board](https://github.com/users/JuanitoSuperStar/projects/2/views/1). Look in **In Progress** and **In Review** for work already under way, then in **Todo** for the next agreed ticket.
 2. Open the relevant issue. Read its description and latest updates for the acceptance checks, decisions, blockers, and the next action. Follow its pull request for the branch, file changes, and CI results.
 3. Check the local checkout with `git status --short --branch`. Compare it with the issue or pull request before editing. On a new computer, clone the private repository with your GitHub account and open that clone as the local project in Codex.
-4. Read the [V2 validation record](v2-validation.md) and the [V1 acceptance criteria](v1-acceptance-criteria.md) for the agreed product behavior. For booking creation, also read the [create-booking contract](api/create-booking.md).
+4. Start with the [V2.1 release](#v21-release) and its [validation record](v2.1-validation.md). For earlier behavior, read the [V2 validation record](v2-validation.md) and the [V1 acceptance criteria](v1-acceptance-criteria.md) for the agreed product behavior. For booking creation, also read the [create-booking contract](api/create-booking.md).
 
 ## V1 handoff
 
@@ -63,13 +63,13 @@ Availability restores the last room, date and filters within the signed-in works
 
 The [PR checks](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52225946460) passed. Chrome verification covered both roles, booking and notifications, theme persistence and layouts from 320 to 1440 pixels. Both `foundation` and `keycloak-existing-volume` passed on [main at 532684d](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52287745687), including authentication and directory checks after the V1 upgrade.
 
-## V2.1 release validation
+## V2.1 release
 
-The [V2.1 roadmap](https://github.com/JuanitoSuperStar/room-booking/issues/70) is at [#78](https://github.com/JuanitoSuperStar/room-booking/issues/78). The [validation record](v2.1-validation.md) links the upgrade checks, browser screenshots and local clock measurements for `fd1b8f6`. [PR #94](https://github.com/JuanitoSuperStar/room-booking/pull/94) completed [series export](v2.1/recurring-bookings-and-calendar.md) and closed #76.
+[Room Booking v2.1.0](https://github.com/JuanitoSuperStar/room-booking/releases/tag/v2.1.0) is the latest release. The tag points to `6be6dac942bbb628ce5659382c7fdf58d06f75c6`, the [PR #96](https://github.com/JuanitoSuperStar/room-booking/pull/96) merge on `main` that aligned the workspace manifests, lockfile and OpenAPI version. Both [CI jobs](https://github.com/JuanitoSuperStar/room-booking/actions/runs/53228004560), `foundation` and `keycloak-existing-volume`, passed on that commit. [#78](https://github.com/JuanitoSuperStar/room-booking/issues/78) records the release evidence and the [#70 roadmap](https://github.com/JuanitoSuperStar/room-booking/issues/70) checklist is complete.
 
-[PR #95](https://github.com/JuanitoSuperStar/room-booking/pull/95) merged the validation record and ten screenshots into `main` at `a3afadd`. Branch `codex/78-v21-metadata` aligns the workspace manifests, lockfile and OpenAPI version at 2.1.0.
+[PR #94](https://github.com/JuanitoSuperStar/room-booking/pull/94) completed [series export](v2.1/recurring-bookings-and-calendar.md) and closed #76. [PR #95](https://github.com/JuanitoSuperStar/room-booking/pull/95) merged the [validation record](v2.1-validation.md) and ten screenshots at `a3afadd`. The record covers the upgrade from V2.0.0, browser checks and local clock measurements on `fd1b8f6`. The isolated browser test enabled weekly series with `BOOKING_SERIES_ENABLED=true`.
 
-The project has no production environment yet. Before enabling reports there, verify the [external clock safeguard](api/room-utilization.md#deployment-safeguards), including suspension and recovery. Check both CI jobs on the accepted main commit and obtain product approval before publishing V2.1.0. Record the tag and release evidence in #78 and update #70.
+The project has no production environment yet. Before enabling reporting in a future deployment, verify that the [external clock safeguard](api/room-utilization.md#deployment-safeguards) suspends report reads and writes when database time regresses and restores service after safe recovery.
 
 ## Record progress before switching contexts
 
