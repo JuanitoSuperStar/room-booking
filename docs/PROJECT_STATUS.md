@@ -67,7 +67,9 @@ The [PR checks](https://github.com/JuanitoSuperStar/room-booking/actions/runs/52
 
 The [V2.1 roadmap](https://github.com/JuanitoSuperStar/room-booking/issues/70) is at [#78](https://github.com/JuanitoSuperStar/room-booking/issues/78). The [validation record](v2.1-validation.md) links the upgrade checks, browser screenshots and local clock measurements for `fd1b8f6`. [PR #94](https://github.com/JuanitoSuperStar/room-booking/pull/94) completed [series export](v2.1/recurring-bookings-and-calendar.md) and closed #76.
 
-Continue on `codex/78-v21-validation`. Verify the [production clock safeguard](api/room-utilization.md#deployment-safeguards) before enabling reports. Align version metadata, check both CI jobs on the accepted main commit and obtain product approval before publishing V2.1.0. Record the tag and release evidence in #78 and update #70.
+[PR #95](https://github.com/JuanitoSuperStar/room-booking/pull/95) merged the validation record and ten screenshots into `main` at `a3afadd`. Branch `codex/78-v21-metadata` aligns the workspace manifests, lockfile and OpenAPI version at 2.1.0.
+
+The project has no production environment yet. Before enabling reports there, verify the [external clock safeguard](api/room-utilization.md#deployment-safeguards), including suspension and recovery. Check both CI jobs on the accepted main commit and obtain product approval before publishing V2.1.0. Record the tag and release evidence in #78 and update #70.
 
 ## Record progress before switching contexts
 

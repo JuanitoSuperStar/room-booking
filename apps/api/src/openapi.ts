@@ -7,7 +7,7 @@ export function configureOpenApi(app: INestApplication) {
   const config = new DocumentBuilder()
     .setTitle('Room Booking API')
     .setDescription('HTTP API for the meeting room booking application.')
-    .setVersion('2.0.0')
+    .setVersion('2.1.0')
     .addCookieAuth(SESSION_COOKIE, {
       type: 'apiKey',
       description: 'Sign in on the Room Booking home page to use the HttpOnly session cookie. Open Swagger on the same origin.',

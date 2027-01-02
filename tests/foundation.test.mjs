@@ -545,7 +545,7 @@ test('the shared web smoke rejects missing HTML, unavailable JavaScript and unav
     }
 
     if (req.url === '/api/health') return send(200, 'application/json', '{"status":"ok"}')
-    if (req.url === '/api/openapi.json') return send(200, 'application/json', '{"info":{"title":"Room Booking API","version":"2.0.0"},"paths":{"/api/health":{"get":{"responses":{"200":{}}}}}}')
+    if (req.url === '/api/openapi.json') return send(200, 'application/json', '{"info":{"title":"Room Booking API","version":"2.1.0"},"paths":{"/api/health":{"get":{"responses":{"200":{}}}}}}')
     if (req.url === '/api/docs') {
       if (failure === 'swagger') return send(404, 'text/plain', 'Not found')
       return send(200, 'text/html', '<title>Swagger UI</title>')
